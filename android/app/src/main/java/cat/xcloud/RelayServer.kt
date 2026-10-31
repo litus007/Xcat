@@ -48,17 +48,19 @@ class RelayServer(
         private const val MAX_PAYLOAD = 64 * 1024
         private const val MAX_FAILURES = 5
         private const val LOCK_MS = 60_000L
-        private const val IDLE_TIMEOUT_MS = 45_000L           // amfitrió (ping cada 5 s + marge)
-        private const val VIEWER_IDLE_TIMEOUT_MS = 30_000L    // espectadors: 15 s era massa agressiu amb Wi-Fi irregular
+        private const val IDLE_TIMEOUT_MS = 30_000L           // amfitrió
+        private const val VIEWER_IDLE_TIMEOUT_MS = 15_000L    // espectadors: envien dades cada ~250 ms
         private const val SWEEP_MS = 5_000L
         private const val JOIN_TIMEOUT_MS = 5_000L
         private const val APPROVAL_TIMEOUT_MS = 30_000L
         private const val MAX_PENDING_PER_IP = 2
         private const val MAX_PENDING = 5
+        private const val RESUME_MS = 120_000L                // un dispositiu ja admès pot tornar a entrar sense permís durant aquest temps
         private val MDNS = Regex("\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.local\\b", RegexOption.IGNORE_CASE)
     }
 
     private class Failure(var count: Int = 0, var until: Long = 0)
+    private class Resume(val ip: String, val until: Long)
 
     private inner class Client(val socket: Socket, val role: String) {
         @Volatile var id = 0
@@ -69,6 +71,7 @@ class RelayServer(
         @Volatile var deviceId = ""
         @Volatile var lastSeen = System.currentTimeMillis()
         @Volatile var closed = false
+        @Volatile var kicked = false
         @Volatile var joinTimeout: ScheduledFuture<*>? = null
         val ip: String = stripV6(socket.inetAddress?.hostAddress ?: "")
         val localIp: String = stripV6(socket.localAddress?.hostAddress ?: "")
@@ -116,6 +119,7 @@ class RelayServer(
     private val viewers = ConcurrentHashMap<Int, Client>()
     private val pending = ConcurrentHashMap<Int, Pending>()
     private val failures = ConcurrentHashMap<String, Failure>()
+    private val resumable = ConcurrentHashMap<String, Resume>()   // deviceId -> dispositius admesos fa poc
     private val random = SecureRandom()
     private val joinCounter = AtomicInteger(0)
     private val requestCounter = AtomicInteger(0)
@@ -444,6 +448,8 @@ class RelayServer(
                 }
             }
             "kick" -> viewers[msg.optInt("id")]?.let {
+                it.kicked = true
+                if (it.deviceId.isNotEmpty()) resumable.remove(it.deviceId)
                 it.sendText(JSONObject().put("type", "error").put("reason", "kicked"))
                 it.close(4003)
             }
@@ -482,6 +488,21 @@ class RelayServer(
         }
     }
 
+    private fun rememberDevice(client: Client) {
+        if (client.deviceId.isEmpty() || client.kicked) return // un expulsat no entra sol
+        val now = System.currentTimeMillis()
+        resumable.entries.removeIf { it.value.until < now }
+        resumable[client.deviceId] = Resume(client.ip, now + RESUME_MS)
+    }
+
+    /** Reconnexió d'un dispositiu que ja havia estat admès (Wi-Fi caigut, pantalla bloquejada): no cal tornar a demanar permís. */
+    private fun canResume(ip: String, deviceId: String): Boolean {
+        if (deviceId.isEmpty()) return false
+        val r = resumable[deviceId]
+        if (r != null && r.ip == ip && System.currentTimeMillis() < r.until) return true
+        return viewers.values.any { it.joined && it.deviceId == deviceId && it.ip == ip }
+    }
+
     /** Assigna identificador a l'espectador i l'incorpora a la sessió. */
     private fun admit(client: Client, msg: JSONObject) {
         if (client.joined || client.closed) return
@@ -506,6 +527,7 @@ class RelayServer(
         }
 
         client.joinTimeout?.cancel(false)
+        rememberDevice(client)
         client.sendText(JSONObject().put("type", "joined").put("id", id).put("hostOnline", host != null))
         host?.sendText(viewerJson(client).put("type", "viewer-joined"))
     }
@@ -551,6 +573,8 @@ class RelayServer(
 
     /** Sense PIN: qui té la pantalla davant (l'amfitrió) ha d'aprovar l'espectador. */
     private fun requestApproval(client: Client, msg: JSONObject) {
+        if (canResume(client.ip, msg.optString("deviceId", "").take(64))) { admit(client, msg); return }
+
         val h = host
         if (h == null) {
             client.sendText(JSONObject().put("type", "error").put("reason", "no-host")); client.close(4007); return
@@ -595,6 +619,7 @@ class RelayServer(
         removePending(client)
         if (client.joined && viewers[client.id] === client) {
             viewers.remove(client.id)
+            rememberDevice(client)
             host?.sendText(JSONObject().put("type", "viewer-left").put("id", client.id))
         }
     }

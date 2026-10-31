@@ -44,29 +44,10 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
     })
 
     @JavascriptInterface
-    fun startRelayServer(): Int {
-        val port = relay.start(8787)
-        if (port > 0) {
-            try {
-                RelayService.start(activity)
-            } catch (_: Exception) {
-                // Sense permís de notificació o restricció del sistema: el relé continua
-            }
-        }
-        return port
-    }
+    fun startRelayServer(): Int = relay.start(8787)
 
     @JavascriptInterface
-    fun stopRelayServer() {
-        relay.stop()
-        try {
-            RelayService.stop(activity)
-        } catch (_: Exception) {
-        }
-    }
-
-    /** True mentre el relé està actiu (servei en primer pla o servidor en marxa). */
-    fun isRelayActive(): Boolean = RelayService.isRunning || relay.port > 0
+    fun stopRelayServer() = relay.stop()
 
     // Residu decimal dels desplaçaments relatius del ratolí
     private var remX = 0f
@@ -138,14 +119,7 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
         }
     }
 
-    fun destroy() {
-        server.stop()
-        relay.stop()
-        try {
-            RelayService.stop(activity)
-        } catch (_: Exception) {
-        }
-    }
+    fun destroy() { server.stop(); relay.stop() }
 
     // ---------------------------------------------------------------- Vibració
 

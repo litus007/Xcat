@@ -25,12 +25,12 @@ function buildEnv(relayPort, prefsOverride = {}) {
     const pcs = [];
 
     class MockPC {
-        constructor() { this.listeners = {}; this.tracks = []; this.calls = []; this.connectionState = 'new'; pcs.push(this); }
+        constructor() { this.listeners = {}; this.tracks = []; this.calls = []; this.connectionState = 'new'; this.signalingState = 'stable'; pcs.push(this); }
         addEventListener(n, f) { (this.listeners[n] ||= []).push(f); }
         addTrack(t) { this.tracks.push(t); return {}; }
         async createOffer() { return { type: 'offer', sdp: 'v=0\r\na=candidate:1 1 udp 1 3b7d0a1c-1111-4222-8333-444455556666.local 5000 typ host\r\n' }; }
-        async setLocalDescription(d) { this.localDescription = d; }
-        async setRemoteDescription(d) { this.calls.push(['remote', d]); }
+        async setLocalDescription(d) { this.localDescription = d; this.signalingState = 'have-local-offer'; }
+        async setRemoteDescription(d) { this.calls.push(['remote', d]); this.signalingState = 'stable'; }
         async addIceCandidate(c) { this.calls.push(['ice', c]); }
         getSenders() { return [{ track: { kind: 'video' }, getParameters: () => ({}), setParameters: async p => { this.params = p; } }]; }
         close() { this.closed = true; }
@@ -72,6 +72,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
         '@utils/pref-utils': { getGlobalPref: k => prefs[k], getStreamPref: () => false },
         '@utils/toast': { Toast: { show: (...a) => toasts.push(a) } },
         '@utils/translation': { t: (k, v) => k + (v ? ':' + JSON.stringify(v) : '') },
+        '@utils/monkey-patches': { getNativeRTCPeerConnection: () => MockPC, getNativeAudioContext: () => MockAudioContext },
         '@utils/bx-event': { BxEvent: { dispatch: (_t, name, data) => events.push([name, data.gamepad.id, data.gamepad.index]) } },
     };
 
@@ -458,6 +459,103 @@ test('espectador que torna a entrar des del mateix dispositiu: un sol mando virt
     assert.equal(env.pcs.filter(p => !p.closed).length, 1, 'una sola connexió WebRTC activa');
     assert.equal(navigator.getGamepads()[0].id, 'xCloud Català Pad');
 
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('el repetidor no fa servir el constructor parchejat d\'RTCPeerConnection (no trepitja la sessió d\'xCloud)', async () => {
+    const relay = createRelay({ pin: '111222', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    let patchedCalls = 0;
+    globalThis.RTCPeerConnection = function() { patchedCalls++; };   // el que posa monkey-patches.ts
+
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    // Dos espectadors, un surt i torna a entrar: tots reben vídeo de la sessió d'origen
+    const origin = `http://127.0.0.1:${port}`;
+    const a = await connect(port, { role: 'viewer', origin });
+    a.sendJson({ type: 'join', pin: '111222', deviceId: 'A' });
+    await a.json('joined'); await a.json('signal');
+    const b = await connect(port, { role: 'viewer', origin });
+    b.sendJson({ type: 'join', pin: '111222', deviceId: 'B' });
+    await b.json('joined'); await b.json('signal');
+    a.socket.destroy();
+    await until(() => env.pcs.length === 2 && env.pcs[0].closed);
+    const a2 = await connect(port, { role: 'viewer', origin });
+    a2.sendJson({ type: 'join', pin: '111222', deviceId: 'A' });
+    await a2.json('joined'); await a2.json('signal');
+
+    assert.equal(patchedCalls, 0);
+    assert.equal(env.pcs.length, 3);
+    assert.ok(env.pcs.every(pc => pc.tracks.some(t => t.id === 'v-orig')), 'cada connexió porta el vídeo de la consola');
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('un segon "state.playing" de la mateixa sessió no tira avall els espectadors', async () => {
+    const relay = createRelay({ pin: '333444', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '333444' });
+    await v.json('joined'); await v.json('signal');
+    env.pcs[0].connectionState = 'connected';
+
+    env.handlers['state.playing']();
+    await sleep(300);
+    assert.equal(env.pcs.length, 1);
+    assert.equal(env.pcs[0].closed, undefined);
+    assert.equal(relay.viewerCount, 1);
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('si la connexió d\'un espectador falla, o ell demana "resync", rep una oferta nova sense perdre el mando', async () => {
+    const relay = createRelay({ pin: '555666', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '555666' });
+    const joined = await v.json('joined');
+    const offer1 = (await v.json('signal')).data;
+    v.sendBinary(frame({ 0: 255 }));
+    await until(() => env.adapter.remotes.has(joined.id));
+
+    // 1) La connexió WebRTC passa a "failed": nova oferta (altre sid) i la primera es tanca
+    env.pcs[0].connectionState = 'failed';
+    env.pcs[0].fire('connectionstatechange');
+    const offer2 = (await v.json('signal')).data;
+    assert.equal(offer2.type, 'offer');
+    assert.notEqual(offer2.sid, offer1.sid);
+    assert.equal(env.pcs[0].closed, true);
+    assert.equal(env.pcs.length, 2);
+    assert.ok(env.adapter.remotes.has(joined.id), 'el mando virtual es manté');
+
+    // 2) Una resposta de l'oferta antiga (altre sid) s'ignora
+    v.sendJson({ type: 'signal', data: { type: 'answer', sid: offer1.sid, sdp: 'v=0\r\n' } });
+    await sleep(100);
+    assert.ok(!env.pcs[1].calls.some(c => c[0] === 'remote'));
+
+    // 3) "resync" de l'espectador (passat el temps mínim entre reconstruccions)
+    await sleep(2100);
+    v.sendJson({ type: 'signal', data: { type: 'resync' } });
+    const offer3 = (await v.json('signal')).data;
+    assert.notEqual(offer3.sid, offer2.sid);
+    assert.equal(env.pcs.length, 3);
     env.handlers['state.stopped']();
     await relay.close();
 });

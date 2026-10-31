@@ -7,6 +7,7 @@ import { getGlobalPref } from "@utils/pref-utils";
 import { Toast } from "@utils/toast";
 import { t } from "@utils/translation";
 import { GamepadAdapter } from "@modules/gamepad-adapter";
+import { getNativeAudioContext, getNativeRTCPeerConnection } from "@utils/monkey-patches";
 
 /** Mida d'un fotograma d'entrada de l'espectador (sense l'identificador que hi afegeix el relé). */
 const INPUT_FRAME_SIZE = 26;
@@ -14,6 +15,11 @@ const RETRY_MS = 4000;
 const HEARTBEAT_MS = 10000;
 const PEER_GRACE_MS = 60000;      // temps que es mantenen els parells WebRTC si cau la senyalització
 const PILL_VISIBLE_MS = 20000;
+const DISCONNECT_GRACE_MS = 6000;   // temps que s'espera abans de refer la connexió d'un espectador "disconnected"
+const MIN_REBUILD_GAP_MS = 2000;    // separació mínima entre dues reconstruccions del mateix espectador
+const MAX_PEER_REBUILDS = 6;        // reconstruccions seguides sense arribar a connectar abans de rendir-se
+const JOIN_RETRY_MS = 1000;         // reintents mentre encara no hi ha vídeo per reenviar
+const JOIN_RETRIES = 15;
 const TRUSTED_KEY = 'BetterXcloud.RelayTrusted';
 const MAX_TRUSTED = 20;
 
@@ -25,6 +31,9 @@ type Peer = {
     pc: RTCPeerConnection;
     pendingCandidates: RTCIceCandidateInit[];
     hasRemoteDescription: boolean;
+    queue: Promise<void>;               // la senyalització es processa en ordre (evita candidats abans de l'oferta)
+    rebuilds: number;
+    disconnectTimer: number | null;
 };
 
 type JoinRequest = { rid: number; name: string; deviceId: string; ip: string };
@@ -51,6 +60,9 @@ export class RelayHost {
     private diagTimer: number | null = null;
     private warnedUnavailable = false;
     private peers = new Map<number, Peer>();
+    private viewers = new Map<number, { name: string; vsid: number }>();
+    private lastRebuild = new Map<number, number>();
+    private source: RTCPeerConnection | null = null;   // connexió d'xCloud d'on surt el vídeo (fixada en començar)
     private info: { pin: string; urls: string[]; name?: string } | null = null;
     private audio: { ctx: AudioContext; sink: HTMLAudioElement; track: MediaStreamTrack } | null = null;
 
@@ -67,13 +79,29 @@ export class RelayHost {
 
     // ---------------------------------------------------------------- Cicle de vida
 
+    private currentSource(): RTCPeerConnection | null {
+        const pc = STATES.currentStream.peerConnection;
+        return pc && pc.connectionState !== 'closed' ? pc : null;
+    }
+
     private start() {
-        this.stop();
         if (!getGlobalPref(GlobalPref.RELAY_ENABLED)) {
+            this.stop();
             return;
         }
 
+        // Un segon "state.playing" de la mateixa sessió no ha de tirar avall els espectadors
+        const source = this.currentSource();
+        if (this.active && source && source === this.source) {
+            if (!this.ws && !this.retryTimer) {
+                this.connect();
+            }
+            return;
+        }
+
+        this.stop();
         this.active = true;
+        this.source = source;
         this.warnedUnavailable = false;
         this.connect();
     }
@@ -91,6 +119,9 @@ export class RelayHost {
         try { ws?.close(); } catch (e) {}
 
         this.closeAllPeers();
+        this.viewers.clear();
+        this.lastRebuild.clear();
+        this.source = null;
         this.releaseAudio();
         this.closePrompt(true);
         this.hidePill();
@@ -227,6 +258,7 @@ export class RelayHost {
 
         // Reconciliació: s'eliminen els parells d'espectadors que ja no hi són i es mantenen els que van bé
         const listed = new Map<number, { name: string; vsid: number }>((msg.viewers || []).map((v: any) => [v.id, { name: v.name, vsid: v.vsid }]));
+        this.viewers = new Map(listed);
         for (const [id, peer] of Array.from(this.peers.entries())) {
             if (!listed.has(id) || listed.get(id)!.vsid !== peer.vsid) {
                 this.closePeer(peer);
@@ -352,13 +384,17 @@ export class RelayHost {
     /**
      * L'àudio es passa per WebAudio: és més fiable que reenviar directament una pista remota d'àudio,
      * que a Chrome pot arribar en silenci. El <audio> mut manté la pista "activa" (error conegut de Chrome).
+     * Es fa servir l'AudioContext original: el parchejat sobreescriuria STATES.currentStream.audioContext
+     * i trencaria el control de volum del joc.
      */
-    private getAudioTrack(source: RTCPeerConnection): MediaStreamTrack | null {
-        if (this.audio) {
+    private getAudioTrack(): MediaStreamTrack | null {
+        if (this.audio && this.audio.track.readyState === 'live') {
             return this.audio.track;
         }
 
-        const original = source.getReceivers().map(r => r.track).find(tr => tr?.kind === 'audio' && tr.readyState === 'live') || null;
+        this.releaseAudio();
+
+        const original = this.source?.getReceivers().map(r => r.track).find(tr => tr?.kind === 'audio' && tr.readyState === 'live') || null;
         if (!original) {
             return null;
         }
@@ -369,7 +405,8 @@ export class RelayHost {
             sink.srcObject = new MediaStream([original]);
             sink.play().catch(() => {});
 
-            const ctx = new AudioContext({ latencyHint: 'interactive' });
+            const NativeAudioContext = getNativeAudioContext();
+            const ctx = new NativeAudioContext({ latencyHint: 'interactive' });
             const node = ctx.createMediaStreamSource(new MediaStream([original]));
             const dest = ctx.createMediaStreamDestination();
             node.connect(dest);
@@ -396,7 +433,14 @@ export class RelayHost {
 
     // ---------------------------------------------------------------- WebRTC cap als espectadors
 
-    private async onViewerJoined(id: number, name: string, vsid: number) {
+    private getSourceVideo(): MediaStreamTrack | null {
+        const track = this.source?.getReceivers().map(r => r.track).find(tr => tr?.kind === 'video' && tr.readyState === 'live');
+        return track || null;
+    }
+
+    private onViewerJoined(id: number, name: string, vsid: number, attempt = 0) {
+        this.viewers.set(id, { name, vsid });
+
         // Mateixa unió i la connexió va bé: no es fa res (el relé informa dues vegades en tornar el host)
         const existing = this.peers.get(id);
         if (existing && existing.vsid === vsid && ['new', 'connecting', 'connected'].includes(existing.pc.connectionState)) {
@@ -404,43 +448,81 @@ export class RelayHost {
         }
 
         if (existing) {
-            // Un espectador que torna a entrar (mateix id, altra unió): s'oblida del tot l'estat antic,
-            // inclòs el mando virtual, perquè no en quedi un de repetit
             this.closePeer(existing);
             this.peers.delete(id);
-            this.adapter.removeRemote(id);
+            if (existing.vsid !== vsid) {
+                // Un espectador que torna a entrar (mateix id, altra unió): s'oblida del tot l'estat antic,
+                // inclòs el mando virtual, perquè no en quedi un de repetit
+                this.adapter.removeRemote(id);
+            }
         }
 
-        const source = STATES.currentStream.peerConnection;
-        if (!source) {
+        this.createPeer(id, name, vsid, attempt, existing && existing.vsid === vsid ? existing.rebuilds : 0);
+    }
+
+    private async createPeer(id: number, name: string, vsid: number, attempt: number, rebuilds: number) {
+        if (!this.source) {
+            this.source = this.currentSource();
+        }
+
+        const video = this.getSourceVideo();
+        if (!video) {
+            // Encara no hi ha vídeo per reenviar: es reintenta uns segons en lloc de deixar l'espectador sense imatge
+            if (attempt < JOIN_RETRIES) {
+                window.setTimeout(() => {
+                    const v = this.viewers.get(id);
+                    if (this.active && v && v.vsid === vsid && !this.peers.has(id)) {
+                        this.onViewerJoined(id, name, vsid, attempt + 1);
+                    }
+                }, JOIN_RETRY_MS);
+            } else {
+                BxLogger.warning(this.LOG_TAG, `Espectador ${id}: no hi ha pista de vídeo per reenviar`);
+            }
             return;
         }
 
-        const pc = new RTCPeerConnection({ iceServers: [] }); // només xarxa local
+        // Constructor original: el parchejat sobreescriuria STATES.currentStream.peerConnection amb aquesta connexió
+        const NativePeerConnection = getNativeRTCPeerConnection();
+        const pc = new NativePeerConnection({ iceServers: [] }); // només xarxa local
         const sid = Math.random().toString(36).slice(2, 10);
-        const peer: Peer = { id, name, sid, vsid, pc, pendingCandidates: [], hasRemoteDescription: false };
+        const peer: Peer = {
+            id, name, sid, vsid, pc,
+            pendingCandidates: [], hasRemoteDescription: false,
+            queue: Promise.resolve(), rebuilds, disconnectTimer: null,
+        };
         this.peers.set(id, peer);
 
         const stream = new MediaStream();
-        const video = source.getReceivers().map(r => r.track).find(tr => tr?.kind === 'video' && tr.readyState === 'live');
-        if (video) {
-            try {
-                (video as any).contentHint = 'motion';
-            } catch (e) {}
-            pc.addTrack(video, stream);
-        }
+        try {
+            (video as any).contentHint = 'motion';
+        } catch (e) {}
+        pc.addTrack(video, stream);
 
-        const audio = this.getAudioTrack(source);
+        const audio = this.getAudioTrack();
         audio && pc.addTrack(audio, stream);
 
         pc.addEventListener('icecandidate', e => {
-            e.candidate && this.send({ type: 'signal', to: id, data: e.candidate.toJSON() });
+            e.candidate && this.send({ type: 'signal', to: id, data: { ...e.candidate.toJSON(), sid } });
         });
 
         pc.addEventListener('connectionstatechange', () => {
-            BxLogger.info(this.LOG_TAG, `Espectador ${id}`, pc.connectionState);
-            if (pc.connectionState === 'connected') {
+            const state = pc.connectionState;
+            BxLogger.info(this.LOG_TAG, `Espectador ${id}`, state);
+
+            if (this.peers.get(id) !== peer) {
+                return; // connexió antiga (ja substituïda)
+            }
+
+            peer.disconnectTimer && window.clearTimeout(peer.disconnectTimer);
+            peer.disconnectTimer = null;
+
+            if (state === 'connected') {
+                peer.rebuilds = 0;
                 this.limitBitrate(pc);
+            } else if (state === 'disconnected') {
+                peer.disconnectTimer = window.setTimeout(() => this.rebuildPeer(id, 'disconnected'), DISCONNECT_GRACE_MS);
+            } else if (state === 'failed') {
+                this.rebuildPeer(id, 'failed');
             }
         });
 
@@ -455,28 +537,91 @@ export class RelayHost {
         this.showPill(true);
     }
 
+    /** Refà la connexió WebRTC d'un espectador (nova oferta) sense tocar el seu mando virtual. */
+    private rebuildPeer(id: number, reason: string) {
+        const peer = this.peers.get(id);
+        const viewer = this.viewers.get(id);
+        if (!this.active || !peer || !viewer) {
+            return;
+        }
+
+        const now = performance.now();
+        if (now - (this.lastRebuild.get(id) ?? -Infinity) < MIN_REBUILD_GAP_MS) {
+            return;
+        }
+
+        if (peer.rebuilds >= MAX_PEER_REBUILDS) {
+            BxLogger.warning(this.LOG_TAG, `Espectador ${id}: massa reconstruccions, es deixa estar`);
+            return;
+        }
+
+        this.lastRebuild.set(id, now);
+        BxLogger.info(this.LOG_TAG, `Espectador ${id}: es refà la connexió`, reason);
+
+        this.closePeer(peer);
+        this.peers.delete(id);
+        this.createPeer(id, viewer.name, viewer.vsid, 0, peer.rebuilds + 1);
+    }
+
     private onViewerLeft(id: number) {
         const peer = this.peers.get(id);
         peer && this.closePeer(peer);
         this.peers.delete(id);
+        this.viewers.delete(id);
+        this.lastRebuild.delete(id);
         this.adapter.removeRemote(id);
         this.showPill(true);
     }
 
-    private async onSignal(from: number, data: any) {
+    private onSignal(from: number, data: any) {
+        if (!data) {
+            return;
+        }
+
+        // L'espectador demana una connexió nova (vídeo aturat, canvi de xarxa...)
+        if (data.type === 'resync') {
+            const viewer = this.viewers.get(from);
+            if (this.peers.has(from)) {
+                this.rebuildPeer(from, 'resync');
+            } else if (viewer) {
+                this.onViewerJoined(from, viewer.name, viewer.vsid);
+            }
+            return;
+        }
+
         const peer = this.peers.get(from);
-        if (!peer || !data) {
+        if (!peer) {
+            return;
+        }
+
+        // Cua per espectador: un candidat no pot passar al davant de la resposta
+        peer.queue = peer.queue.then(() => this.processSignal(peer, data)).catch(() => {});
+    }
+
+    private async processSignal(peer: Peer, data: any) {
+        // Senyal d'una connexió anterior (ja substituïda): s'ignora
+        if (this.peers.get(peer.id) !== peer || (data.sid && data.sid !== peer.sid)) {
             return;
         }
 
         try {
             if (data.type === 'answer' && data.sdp) {
+                if (peer.pc.signalingState !== 'have-local-offer') {
+                    return;
+                }
+
                 await peer.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
                 peer.hasRemoteDescription = true;
-                for (const c of peer.pendingCandidates) {
-                    await peer.pc.addIceCandidate(c);
-                }
+
+                const pending = peer.pendingCandidates;
                 peer.pendingCandidates = [];
+                for (const c of pending) {
+                    try {
+                        await peer.pc.addIceCandidate(c);
+                    } catch (e) {
+                        BxLogger.warning(this.LOG_TAG, 'Candidat', e);
+                    }
+                }
             } else if (data.candidate !== undefined) {
                 if (peer.hasRemoteDescription) {
                     await peer.pc.addIceCandidate(data);
@@ -511,6 +656,8 @@ export class RelayHost {
     }
 
     private closePeer(peer: Peer) {
+        peer.disconnectTimer && window.clearTimeout(peer.disconnectTimer);
+        peer.disconnectTimer = null;
         try { peer.pc.close(); } catch (e) {}
     }
 

@@ -78,6 +78,16 @@ export function patchRtcCodecs() {
     }
 }
 
+// Constructors originals, abans dels parches que registren la sessió d'xCloud a STATES.
+// El repetidor els ha de fer servir: si crees un RTCPeerConnection (o AudioContext) amb el
+// constructor parchejat, se sobreescriu STATES.currentStream.peerConnection / audioContext i el
+// repetidor perd la font de vídeo (o es trenca l'àudio del joc) a la primera connexió d'un espectador.
+let NativeRTCPeerConnection: typeof RTCPeerConnection | null = null;
+let NativeAudioContext: typeof AudioContext | null = null;
+
+export const getNativeRTCPeerConnection = (): typeof RTCPeerConnection => NativeRTCPeerConnection ?? window.RTCPeerConnection;
+export const getNativeAudioContext = (): typeof AudioContext => NativeAudioContext ?? window.AudioContext;
+
 export function patchRtcPeerConnection() {
     const nativeCreateDataChannel = RTCPeerConnection.prototype.createDataChannel;
     RTCPeerConnection.prototype.createDataChannel = function() {
@@ -115,6 +125,7 @@ export function patchRtcPeerConnection() {
     }
 
     const OrgRTCPeerConnection = window.RTCPeerConnection;
+    NativeRTCPeerConnection = OrgRTCPeerConnection;
     // @ts-ignore
     window.RTCPeerConnection = function() {
         const conn = new OrgRTCPeerConnection();
@@ -129,6 +140,7 @@ export function patchRtcPeerConnection() {
 
 export function patchAudioContext() {
     const OrgAudioContext = window.AudioContext;
+    NativeAudioContext = OrgAudioContext;
     const nativeCreateGain = OrgAudioContext.prototype.createGain;
 
     // @ts-ignore

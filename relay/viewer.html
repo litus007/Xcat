@@ -65,6 +65,7 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 const $ = id => document.getElementById(id);
 const FRAME = 26;   // [1][17 botons u8][4 eixos i16 BE]
 let ws = null, pc = null, myId = 0, joined = false, pin = '', name = '', retry = 0, stopped = false, mode = 'pin', currentSid = '';
+let reconnectTimer = 0, sigQueue = Promise.resolve(), hostOnline = true, joinedAt = 0, lastResync = 0;
 const params = new URLSearchParams(location.search);
 const target = params.get('host') || location.host;            // l'app d'Android carrega aquesta pàgina des d'un origen intern
 const deviceId = (() => { try { let d = localStorage.getItem('xcc.device'); if (!d) { d = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now(); localStorage.setItem('xcc.device', d); } return d; } catch (_) { return ''; } })();
@@ -92,33 +93,55 @@ function showViewer() {
 // ------------------------------------------------------------ Senyalització
 function connect() {
   stopped = false;
+  clearTimeout(reconnectTimer);
+  // Es descarta el sòcol anterior sense que la seva tancada llanci una reconnexió més
+  try { if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); } } catch (_) {}
   const secure = location.protocol === 'https:' && !params.get('host');
-  ws = new WebSocket((secure ? 'wss://' : 'ws://') + target + '/ws?role=viewer');
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => ws.send(JSON.stringify(mode === 'pin' ? { type: 'join', pin, name, deviceId } : { type: 'join', name, deviceId }));
-  ws.onmessage = e => { if (typeof e.data === 'string') onMessage(JSON.parse(e.data)); };
-  ws.onclose = () => {
-    joined = false; closePeer();
+  const sock = new WebSocket((secure ? 'wss://' : 'ws://') + target + '/ws?role=viewer');
+  ws = sock;
+  sock.binaryType = 'arraybuffer';
+  sock.onopen = () => sock.send(JSON.stringify(mode === 'pin' ? { type: 'join', pin, name, deviceId } : { type: 'join', name, deviceId }));
+  sock.onmessage = e => { if (ws === sock && typeof e.data === 'string') { try { onMessage(JSON.parse(e.data)); } catch (err) { console.warn('missatge', err); } } };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    joined = false;
     if (stopped) return;
-    if (myId) { setStatus('Connexió perduda. Reconnectant…', true); setTimeout(connect, Math.min(5000, 800 * ++retry)); }
+    // El vídeo és una connexió directa: si només cau la senyalització, la imatge es manté mentre es reconnecta
+    if (myId) { setStatus('Connexió perduda. Reconnectant…', true); scheduleReconnect(); }
   };
+}
+
+function scheduleReconnect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(connect, Math.min(5000, 800 * ++retry));
+}
+
+function requestResync(why) {
+  const now = Date.now();
+  if (!joined || ws?.readyState !== 1 || now - lastResync < 6000) return;
+  lastResync = now;
+  console.info('resync', why);
+  ws.send(JSON.stringify({ type: 'signal', data: { type: 'resync' } }));
 }
 
 function onMessage(m) {
   switch (m.type) {
     case 'joined':
-      joined = true; myId = m.id; retry = 0;
+      joined = true; myId = m.id; retry = 0; hostOnline = !!m.hostOnline; joinedAt = Date.now();
       showViewer();
-      setStatus(m.hostOnline ? 'Connectat · esperant el vídeo…' : 'Connectat · esperant que l\'amfitrió iniciï la partida…', true);
+      if (!pc) setStatus(m.hostOnline ? 'Connectat · esperant el vídeo…' : 'Connectat · esperant que l\'amfitrió iniciï la partida…', true);
+      else setStatus('Reconnectat');
       checkGamepadSupport();
       break;
     case 'waiting': setStatus('⏳ Esperant que l\'amfitrió t\'accepti… (mira la pantalla de la partida)', true); break;
     case 'signal': onSignal(m.data); break;
     // La connexió de vídeo és directa: si només cau el relé no es toca, per no perdre la imatge
-    case 'host-offline': setStatus('Reconnectant amb l\'amfitrió…', true); break;
-    case 'host-online': setStatus('L\'amfitrió és de nou en línia…'); break;
+    case 'host-offline': hostOnline = false; setStatus('Reconnectant amb l\'amfitrió…', true); break;
+    case 'host-online': hostOnline = true; joinedAt = Date.now(); setStatus('L\'amfitrió és de nou en línia…'); break;
     case 'error': {
-      stopped = true; myId = 0;
+      // Si ja estàvem dins, "no hi ha amfitrió" o "massa sol·licituds" són temporals (p. ex. l'amfitrió reinicia la partida): es reintenta
+      if (myId && (m.reason === 'no-host' || m.reason === 'busy')) { setStatus('Esperant l\'amfitrió…', true); return; }
+      stopped = true; myId = 0; clearTimeout(reconnectTimer);
       const text = { pin: 'PIN incorrecte', locked: 'Massa intents. Torna-ho a provar d\'aquí a un minut', full: 'No hi ha més places d\'espectador', kicked: 'L\'amfitrió t\'ha expulsat',
         denied: 'L\'amfitrió ha rebutjat l\'accés', replaced: 'Has entrat des d\'una altra finestra d\'aquest dispositiu', timeout: 'L\'amfitrió no ha respost a temps', 'no-host': 'Ningú està compartint ara mateix. Inicia la partida a l\'amfitrió i torna-ho a provar', busy: 'Massa sol·licituds pendents' }[m.reason] || 'Error de connexió';
       closePeer(); showJoin(text); break;
@@ -126,29 +149,31 @@ function onMessage(m) {
   }
 }
 
-async function onSignal(d) {
-  try {
-    if (d.sdp) {
-      // Una oferta amb una sessió diferent vol dir que l'amfitrió ha creat una connexió nova
-      if (pc && d.sid && d.sid !== currentSid) closePeer();
-      if (d.sid) currentSid = d.sid;
-      if (!pc) createPeer();
-      await pc.setRemoteDescription({ type: d.type, sdp: d.sdp });
-      if (d.type === 'offer') {
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        ws.send(JSON.stringify({ type: 'signal', data: { type: 'answer', sdp: pc.localDescription.sdp } }));
-      }
-    } else if (d.candidate !== undefined && pc) {
-      await pc.addIceCandidate(d.candidate ? d : null);
+// Els missatges de senyalització es processen en ordre: un candidat no pot passar al davant de l'oferta
+function onSignal(d) { sigQueue = sigQueue.then(() => handleSignal(d)).catch(e => console.warn('signal', e)); }
+
+async function handleSignal(d) {
+  if (d.sdp) {
+    // Una oferta amb una sessió diferent vol dir que l'amfitrió ha creat una connexió nova
+    if (pc && d.sid && d.sid !== currentSid) closePeer(true);
+    if (d.sid) currentSid = d.sid;
+    if (!pc) createPeer();
+    await pc.setRemoteDescription({ type: d.type, sdp: d.sdp });
+    if (d.type === 'offer') {
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      ws?.readyState === 1 && ws.send(JSON.stringify({ type: 'signal', data: { type: 'answer', sid: currentSid, sdp: pc.localDescription.sdp } }));
     }
-  } catch (e) { console.warn('signal', e); }
+  } else if (d.candidate !== undefined && pc) {
+    if (d.sid && d.sid !== currentSid) return;   // candidat d'una connexió anterior
+    await pc.addIceCandidate(d.candidate ? d : null);
+  }
 }
 
 function createPeer() {
   pc = new RTCPeerConnection({ iceServers: [] });   // només xarxa local: no cal STUN
   pc.onicecandidate = e => {
-    if (e.candidate && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'signal', data: e.candidate.toJSON() }));
+    if (e.candidate && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'signal', data: { ...e.candidate.toJSON(), sid: currentSid } }));
   };
   pc.ontrack = e => {
     const v = $('v');
@@ -160,7 +185,7 @@ function createPeer() {
     if (pc?.connectionState === 'failed') setStatus('No es pot rebre el vídeo (xarxa o tallafoc)', true);
   };
 }
-function closePeer() { try { pc?.close(); } catch (_) {} pc = null; currentSid = ''; $('v').srcObject = null; audioChecks = 0; }
+function closePeer(keepVideo) { try { pc?.close(); } catch (_) {} pc = null; currentSid = ''; if (!keepVideo) $('v').srcObject = null; audioChecks = 0; lastVideoBytes = -1; stallTicks = 0; badSince = 0; }
 
 // Diagnòstic de l'àudio: avisa si arriba el vídeo però no el so
 let audioChecks = 0;
@@ -177,6 +202,37 @@ setInterval(async () => {
     }
   } catch (_) {}
 }, 2000);
+
+// Vigilant de la connexió de vídeo: si cau, s'encalla o mai no arriba l'oferta, demana una connexió nova a l'amfitrió
+let lastVideoBytes = -1, stallTicks = 0, badSince = 0;
+setInterval(async () => {
+  if (!joined) return;
+  const now = Date.now();
+  if (!pc) {
+    if (hostOnline && now - joinedAt > 8000) requestResync('sense-oferta');
+    return;
+  }
+  const st = pc.connectionState;
+  if (st === 'failed' || st === 'closed') { requestResync(st); return; }
+  if (st === 'disconnected') { badSince = badSince || now; if (now - badSince > 6000) requestResync('disconnected'); return; }
+  badSince = 0;
+  if (st !== 'connected' || document.hidden) { stallTicks = 0; return; }
+  try {
+    const stats = await pc.getStats();
+    let bytes = -1;
+    stats.forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'video') bytes = r.bytesReceived || 0; });
+    if (bytes >= 0 && bytes === lastVideoBytes) { if (++stallTicks >= 4) { stallTicks = 0; requestResync('vídeo-aturat'); } }
+    else stallTicks = 0;
+    lastVideoBytes = bytes;
+  } catch (_) {}
+}, 2000);
+
+// En tornar a la pàgina (pantalla bloquejada, canvi d'app) es recupera la connexió sense esperar
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || stopped || !myId) return;
+  if (!ws || ws.readyState > 1) { retry = 0; connect(); }
+  else { stallTicks = 0; lastVideoBytes = -1; }
+});
 
 // Reproducció: si el navegador bloqueja l'autoplay amb so (p. ex. en tornar a entrar), es reprodueix mut
 // i es mostra un botó per activar el so. Això evita la pantalla grisa amb el botó de "play".
@@ -312,7 +368,7 @@ if (params.get('auto') === '1') { name = defaultName(); mode = 'request'; $('err
 $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
 $('bPad').onclick = () => { touchPadOn = !touchPadOn; $('pad').classList.toggle('hidden', !touchPadOn); };
 $('bFs').onclick = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); };
-$('bLeave').onclick = () => { stopped = true; myId = 0; ws?.close(); closePeer(); showJoin(''); };
+$('bLeave').onclick = () => { stopped = true; myId = 0; clearTimeout(reconnectTimer); ws?.close(); closePeer(); showJoin(''); };
 </script>
 </body>
 </html>

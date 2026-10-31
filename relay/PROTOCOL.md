@@ -30,6 +30,14 @@ Tots dos relés implementen exactament el mateix protocol, de manera que l'scrip
 Espectador → relé, 26 bytes: `[1][17 botons u8 (0–255)][4 eixos i16 BE (LX LY RX RY)]`.
 El relé el reenvia a l'amfitrió amb l'identificador de l'espectador al davant (27 bytes).
 
+## Reconnexió sense permís
+Un dispositiu admès (amb PIN o amb aprovació) queda «recordat» 2 minuts, lligat al seu `deviceId` i a la seva IP, també després de desconnectar-se. Si torna a enviar `join {name, deviceId}` sense PIN durant aquest temps, el relé l'admet directament (sense `waiting` ni `join-request`), fins i tot si l'amfitrió no hi és en aquell moment (`joined {hostOnline:false}`). Un espectador expulsat (`kick`) s'oblida i torna a necessitar permís.
+
+## Sessions de connexió (`sid`) i `resync`
+Cada oferta de l'amfitrió porta un `sid`. La resposta de l'espectador (`{type:'answer', sid, sdp}`) i tots els candidats ICE (en tots dos sentits) hi afegeixen el mateix `sid`; qui el rep ignora el que no coincideix amb la connexió actual, perquè una resposta o un candidat d'una connexió anterior no trenqui la nova. Els relés reenvien `data` tal qual, no cal que hi entenguin.
+
+L'espectador pot demanar una connexió de vídeo nova enviant `signal {data:{type:'resync'}}` (vídeo aturat, connexió `failed`, mai no ha arribat l'oferta). L'amfitrió respon amb una oferta nova (nou `sid`) sense tocar el mando virtual de l'espectador. L'amfitrió fa el mateix pel seu compte si la seva connexió amb l'espectador passa a `failed`, o es queda en `disconnected` més de 6 s.
+
 ## Un dispositiu = una sessió
 Si un `deviceId` torna a entrar mentre el relé encara té viva una sessió anterior (Wi-Fi caigut, pestanya congelada), la sessió antiga se substitueix: l'espectador antic rep `error: replaced`, l'amfitrió rep `viewer-left` i després `viewer-joined` amb un `vsid` nou, i l'identificador es reutilitza. Així no queden jugadors ni mandos repetits.
 
@@ -37,7 +45,7 @@ Si un `deviceId` torna a entrar mentre el relé encara té viva una sessió ante
 La ranura 0 (jugador 1 de la consola) és sempre de l'amfitrió. Els espectadors ocupen les ranures 1, 2 i 3.
 
 ## Connexió viva
-El relé envia un ping WebSocket cada 5 s a tothom i tanca els espectadors que no responen en 30 s (l'amfitrió, en 45 s). Els navegadors responen sols amb un pong, així que l'amfitrió no es desconnecta encara que no enviï res. L'amfitrió, a més, envia un missatge `ping` cada 10 s.
+El relé envia un ping WebSocket cada 5 s a tothom i tanca els espectadors que no responen en 15 s (l'amfitrió, en 30 s). Els navegadors responen sols amb un pong, així que l'amfitrió no es desconnecta encara que no enviï res. L'amfitrió, a més, envia un missatge `ping` cada 10 s.
 
 ## Seguretat
 - Màxim 3 espectadors; fotogrames màxims de 64 KB.

@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingMicRequest: PermissionRequest? = null
     private var bridge: AppBridge? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val wifiKeeper by lazy { WifiKeeper(this) }
 
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
@@ -174,23 +175,7 @@ class MainActivity : AppCompatActivity() {
         bridge?.onCaptureChanged(hasCapture)
     }
 
-    override fun onPause() {
-        super.onPause()
-        // Si el relé està actiu no pausem el WebView: els timers JS, WebSocket i WebRTC
-        // s'han de mantenir vius perquè no es perdi la connexió amb els espectadors.
-        if (bridge?.isRelayActive() != true) {
-            webView.onPause()
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        webView.onResume()
-    }
-
-    override fun onDestroy() {
-        bridge?.destroy()
-        webView.destroy()
-        super.onDestroy()
-    }
+    override fun onPause() { super.onPause(); webView.onPause(); wifiKeeper.release() }
+    override fun onResume() { super.onResume(); webView.onResume(); wifiKeeper.acquire() }
+    override fun onDestroy() { wifiKeeper.release(); bridge?.destroy(); webView.destroy(); super.onDestroy() }
 }

@@ -54,8 +54,8 @@ export function createRelay(options = {}) {
         log = () => {},
         urlsProvider = lanUrls,
         joinTimeoutMs = 5000,
-        idleTimeoutMs = 45000,          // amfitrió (ping cada 5 s + marge)
-        viewerIdleTimeoutMs = 30000,    // espectadors: 15 s era massa agressiu amb Wi-Fi irregular / pestanya en segon pla
+        idleTimeoutMs = 30000,          // amfitrió
+        viewerIdleTimeoutMs = 15000,    // espectadors: envien dades cada ~250 ms, així es detecten abans els morts
         sweepMs = 5000,
         maxFailures = 5,
         lockMs = 60000,
@@ -66,6 +66,7 @@ export function createRelay(options = {}) {
         maxPending = 5,
         discoveryPort = 8788,      // UDP; 0 = ephemeral; null = desactivat
         name = os.hostname(),
+        resumeMs = 120000,         // un dispositiu ja admès pot tornar a entrar sense PIN ni aprovació durant aquest temps
     } = options;
 
     let host = null;                     // client del host
@@ -76,6 +77,7 @@ export function createRelay(options = {}) {
     let nextRequestId = 1;
     let joinCounter = 0;     // identificador únic per cada unió (permet distingir una connexió nova d'una antiga)
     const pending = new Map();           // rid -> { client, timer }
+    const resumable = new Map();         // deviceId -> { ip, until }: dispositius admesos fa poc
 
     const server = http.createServer((req, res) => {
         const path = (req.url || '/').split('?')[0];
@@ -262,6 +264,7 @@ export function createRelay(options = {}) {
             }
         } else if (msg.type === 'kick') {
             const v = viewers.get(msg.id);
+            if (v) { v.kicked = true; v.deviceId && resumable.delete(v.deviceId); }
             v?.sendText({ type: 'error', reason: 'kicked' });
             v?.close(4003);
         }
@@ -295,6 +298,21 @@ export function createRelay(options = {}) {
         }
     }
 
+    function rememberDevice(client) {
+        if (!client.deviceId || client.kicked) return;   // un expulsat no entra sol
+        const now = Date.now();
+        for (const [d, r] of resumable) if (r.until < now) resumable.delete(d);
+        resumable.set(client.deviceId, { ip: client.ip, until: now + resumeMs });
+    }
+
+    /** Reconnexió d'un dispositiu que ja havia estat admès (Wi-Fi caigut, pantalla bloquejada): no cal tornar a demanar permís. */
+    function canResume(ip, deviceId) {
+        if (!deviceId) return false;
+        const r = resumable.get(deviceId);
+        if (r && r.ip === ip && Date.now() < r.until) return true;
+        return [...viewers.values()].some(v => v.joined && v.deviceId === deviceId && v.ip === ip);
+    }
+
     function admit(client, msg) {
         if (client.joined || client.closed) return;
 
@@ -314,6 +332,7 @@ export function createRelay(options = {}) {
         client.joined = true;
         client.name = String(msg.name ?? '').slice(0, 24);
         viewers.set(id, client);
+        rememberDevice(client);
 
         log('Espectador', id, client.ip);
         client.sendText({ type: 'joined', id, hostOnline: !!host });
@@ -361,6 +380,8 @@ export function createRelay(options = {}) {
 
     /** Sense PIN: l'amfitrió (la persona davant la pantalla) ha d'aprovar l'espectador. */
     function requestApproval(client, msg) {
+        if (canResume(client.ip, String(msg.deviceId ?? '').slice(0, 64))) return admit(client, msg);
+
         if (!host) {
             client.sendText({ type: 'error', reason: 'no-host' });
             return client.close(4007);
@@ -402,6 +423,7 @@ export function createRelay(options = {}) {
         removePending(client);
         if (client.joined && viewers.get(client.id) === client) {
             viewers.delete(client.id);
+            rememberDevice(client);
             log('Espectador', client.id, 'desconnectat');
             host?.sendText({ type: 'viewer-left', id: client.id });
         }

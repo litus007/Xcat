@@ -38,6 +38,7 @@ class ViewerActivity : AppCompatActivity() {
     private lateinit var status: android.widget.TextView
     private var webView: WebView? = null
     @Volatile private var scanning = false
+    private val wifiKeeper by lazy { WifiKeeper(this) }
 
     private val assetLoader by lazy {
         WebViewAssetLoader.Builder()
@@ -190,7 +191,7 @@ class ViewerActivity : AppCompatActivity() {
         if (webView != null) leaveViewer() else super.onBackPressed()
     }
 
-    override fun onPause() { super.onPause(); webView?.onPause() }
-    override fun onResume() { super.onResume(); webView?.onResume() }
-    override fun onDestroy() { webView?.destroy(); super.onDestroy() }
+    override fun onPause() { super.onPause(); webView?.onPause(); wifiKeeper.release() }
+    override fun onResume() { super.onResume(); webView?.onResume(); wifiKeeper.acquire() }
+    override fun onDestroy() { wifiKeeper.release(); webView?.destroy(); super.onDestroy() }
 }

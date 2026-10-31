@@ -322,3 +322,44 @@ test('un espectador mort (sense FIN) deixa de comptar aviat gràcies als pings',
     await until(() => relay.viewerCount === 0, 1500);
     await relay.close();
 });
+
+test('reconnexió sense permís: un dispositiu admès fa poc torna a entrar sol, també si l\'amfitrió reinicia la partida', async () => {
+    const { relay, port } = await setup();
+    const origin = `http://127.0.0.1:${port}`;
+    let host = await connect(port, { role: 'host', origin: XBOX });
+    await host.json('hello');
+
+    const first = await connect(port, { role: 'viewer', origin });
+    first.sendJson({ type: 'join', pin: '123456', name: 'Mòbil', deviceId: 'dev-R' });
+    await first.json('joined');
+    await host.json('viewer-joined');
+
+    // La Wi-Fi cau: el sòcol es tanca i l'amfitrió també es desconnecta un moment (reinici de la partida)
+    first.socket.destroy();
+    await host.json('viewer-left');
+    host.socket.destroy();
+    await host.closed;
+
+    // Sense PIN i sense amfitrió: entra igualment (no «no-host») perquè ja havia estat admès
+    const again = await connect(port, { role: 'viewer', origin });
+    again.sendJson({ type: 'join', name: 'Mòbil', deviceId: 'dev-R' });
+    const joined = await again.json('joined');
+    assert.equal(joined.hostOnline, false);
+
+    // L'amfitrió torna: rep l'espectador a la llista del «hello»
+    host = await connect(port, { role: 'host', origin: XBOX });
+    const hello = await host.json('hello');
+    assert.deepEqual(hello.viewers.map(v => v.name), ['Mòbil']);
+
+    // Un dispositiu desconegut continua necessitant aprovació, i un expulsat deixa de poder reentrar sol
+    const stranger = await connect(port, { role: 'viewer', origin });
+    stranger.sendJson({ type: 'join', name: 'Intrús', deviceId: 'dev-Z' });
+    await stranger.json('waiting');
+
+    host.sendJson({ type: 'kick', id: joined.id });
+    assert.equal((await again.json('error')).reason, 'kicked');
+    const retry = await connect(port, { role: 'viewer', origin });
+    retry.sendJson({ type: 'join', name: 'Mòbil', deviceId: 'dev-R' });
+    await retry.json('waiting');
+    await relay.close();
+});
