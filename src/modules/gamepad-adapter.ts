@@ -516,6 +516,17 @@ export class GamepadAdapter {
     private remotePads = new Map<number, any>();
     private remoteSlots = new Map<number, number>();
 
+    /** S'avisa quan entra o surt un espectador (el mando digital de l'amfitrió en depèn, vegeu VirtualPad). */
+    onRemotesChanged: (() => void) | null = null;
+
+    /**
+     * Quan hi ha un espectador, xCloud veu un mando connectat i amaga el seu comandament tàctil. Si l'amfitrió
+     * no té cap mando físic es queda sense controls: aleshores cal mostrar-li el mando digital.
+     */
+    hostNeedsPad(): boolean {
+        return this.remotes.size > 0 && !this.hasPhysicalPad();
+    }
+
     setRemoteInput(id: number, buttons: number[], axes: number[]) {
         const isNew = !this.remotes.has(id);
         this.remotes.set(id, { buttons, axes, lastSeen: performance.now() });
@@ -523,6 +534,7 @@ export class GamepadAdapter {
         if (isNew) {
             this.refreshConfig(true);
             this.config.remoteMode === 'players' ? this.ensureRemotePlayer(id) : this.syncStandalone();
+            this.onRemotesChanged?.();
         }
     }
 
@@ -540,6 +552,7 @@ export class GamepadAdapter {
 
         this.syncStandalone();
         this.restoreCoOp();
+        this.onRemotesChanged?.();
     }
 
     // ---- Cooperatiu local: perquè la consola vegi els espectadors com a jugadors reals (2, 3 i 4)

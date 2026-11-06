@@ -32,8 +32,8 @@ Necessites [Bun](https://bun.sh).
 
 ```bash
 bun install
-bun build.ts --version 1.0.0 --variant full          # genera dist/xcloud-catala.user.js
-bun build.ts --version 1.0.0 --variant full --pretty # versió llegible (per depurar)
+bun build.ts --variant full          # genera dist/xcloud-catala.user.js
+bun build.ts --variant full --pretty # versió llegible (per depurar)
 ```
 
 Instal·la el fitxer `dist/xcloud-catala.user.js` amb Tampermonkey o Violentmonkey.
@@ -46,11 +46,13 @@ L'script és un *userscript*: no és un programa que s'obre sol, sinó codi que 
 2. **Compila l'script.** Des de la carpeta del projecte (p. ex. `D:\git\xcloud-catala`):
    ```powershell
    bun install
-   bun build.ts --version 1.0.0 --variant full
+   bun build.ts --variant full
    ```
    Això crea `dist\xcloud-catala.user.js`. Si la primera vegada falla amb «Could not resolve ./patches/...», torna-ho a executar (ja està corregit, però és el primer indici si es fa servir una còpia antiga).
 3. **Instal·la Tampermonkey** al navegador (Chrome, Edge o Firefox).
    - A Chrome/Edge recents, a `chrome://extensions` → Tampermonkey → *Detalls*, activa **«Permet scripts d'usuari»** (o el mode de desenvolupador) si l'script no s'executa.
+   > **Actualitzacions:** cada compilació genera un `@version` més alt automàticament (`1.AAMMDD.HHMM`). Tampermonkey només ofereix actualitzar si el número puja; amb una versió fixa (`1.0.0`) sempre diu «reinstal·lar». Si l'instal·les des d'un enllaç *raw* de GitHub, fes *commit* de `dist/xcloud-catala.user.js` i espera uns minuts (GitHub cacheja el *raw*) abans de comprovar actualitzacions.
+   > **Si la pàgina d'Xbox es queda en blanc o penjada:** l'script ha d'executar-se a *document-start*. Si Tampermonkey l'injecta tard ara l'script se salta i es veu un avís «massa tard»: recarrega amb Ctrl+F5 i comprova que a Tampermonkey l'script té «Executa a: document-start» i que cap altre script d'Xbox (o la mateixa extensió «better-xcloud») no es carrega a la vegada.
 4. **Afegeix l'script:** Tampermonkey → *Crea un script nou*, esborra el contingut, enganxa-hi tot el fitxer `dist\xcloud-catala.user.js` i desa (Ctrl+S). També pots arrossegar el fitxer a la finestra del navegador i acceptar la instal·lació.
 5. **Obre** [xbox.com/play](https://www.xbox.com/play) i inicia sessió. L'script afegeix el seu botó de configuració a la capçalera i la pàgina queda en català.
 6. **Cada vegada que canviïs el codi**, torna a compilar i enganxa el nou fitxer (o activa a Tampermonkey l'actualització des de fitxer local).
@@ -68,7 +70,7 @@ L'app té una pantalla d'inici amb dues opcions: *Jugar* (xCloud / la teva conso
 
 **Opció A, sense instal·lar l'SDK:** puja el projecte a un repositori teu de GitHub i executa l'acció *Construeix l'APK* (pestanya Actions). Descarrega l'APK de l'artefacte `xcloud-catala-apk` i instal·la'l al mòbil (cal permetre fonts desconegudes).
 
-**Opció B, en local:** compila primer l'script (`bun build.ts --version 1.0.0 --variant full`), obre la carpeta `android/` amb Android Studio i fes *Build → Build APK(s)*.
+**Opció B, en local:** compila primer l'script (`bun build.ts --variant full`), obre la carpeta `android/` amb Android Studio i fes *Build → Build APK(s)*.
 
 ## Repetidor: veure la partida en més dispositius
 

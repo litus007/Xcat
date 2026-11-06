@@ -7,7 +7,7 @@ import { getGlobalPref } from "@utils/pref-utils";
 import { Toast } from "@utils/toast";
 import { t } from "@utils/translation";
 import { GamepadAdapter } from "@modules/gamepad-adapter";
-import { getNativeAudioContext, getNativeRTCPeerConnection } from "@utils/monkey-patches";
+import { getNativeAudioContext, getNativeRTCPeerConnection, getNativeSetLocalDescription } from "@utils/monkey-patches";
 
 /** Mida d'un fotograma d'entrada de l'espectador (sense l'identificador que hi afegeix el relé). */
 const INPUT_FRAME_SIZE = 26;
@@ -20,6 +20,8 @@ const MIN_REBUILD_GAP_MS = 2000;    // separació mínima entre dues reconstrucc
 const MAX_PEER_REBUILDS = 6;        // reconstruccions seguides sense arribar a connectar abans de rendir-se
 const JOIN_RETRY_MS = 1000;         // reintents mentre encara no hi ha vídeo per reenviar
 const JOIN_RETRIES = 15;
+const RELAY_TOTAL_BITRATE = 12_000_000; // pressupost total cap als espectadors: la Wi-Fi de l'amfitrió també rep el vídeo d'xCloud
+const RELAY_MIN_BITRATE = 3_000_000;
 const TRUSTED_KEY = 'BetterXcloud.RelayTrusted';
 const MAX_TRUSTED = 20;
 
@@ -136,6 +138,14 @@ export class RelayHost {
     /** L'app d'Android porta el relé incorporat; al PC cal executar-lo (bun relay/relay.mjs). */
     private resolveUrl(): string | null {
         try {
+            // App d'escriptori (Electron): té el relé integrat. No s'hi exposa AppInterface perquè l'script no es
+            // pensi que és l'app d'Android (captura de ratolí, servidor de punter, etc.)
+            const desktop = (window as any).XcatDesktop;
+            if (desktop && desktop.startRelayServer) {
+                const port = desktop.startRelayServer();
+                return port ? `ws://127.0.0.1:${port}/ws?role=host` : null;
+            }
+
             if (AppInterface && (AppInterface as any).startRelayServer) {
                 const port = (AppInterface as any).startRelayServer();
                 return port ? `ws://127.0.0.1:${port}/ws?role=host` : null;
@@ -518,7 +528,7 @@ export class RelayHost {
 
             if (state === 'connected') {
                 peer.rebuilds = 0;
-                this.limitBitrate(pc);
+                this.applyBitrates();
             } else if (state === 'disconnected') {
                 peer.disconnectTimer = window.setTimeout(() => this.rebuildPeer(id, 'disconnected'), DISCONNECT_GRACE_MS);
             } else if (state === 'failed') {
@@ -526,9 +536,12 @@ export class RelayHost {
             }
         });
 
+        this.preferHardwareCodec(pc);
+
         try {
             const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
+            // Sense el parche d'xCloud: el còdec i el límit de taxa de bits del joc no s'han d'aplicar al repetidor
+            await (getNativeSetLocalDescription() as any).call(pc, offer);
             this.send({ type: 'signal', to: id, data: { type: 'offer', sid, sdp: pc.localDescription!.sdp } });
         } catch (e) {
             BxLogger.error(this.LOG_TAG, 'Oferta', e);
@@ -570,6 +583,7 @@ export class RelayHost {
         this.viewers.delete(id);
         this.lastRebuild.delete(id);
         this.adapter.removeRemote(id);
+        this.applyBitrates();
         this.showPill(true);
     }
 
@@ -635,8 +649,15 @@ export class RelayHost {
     }
 
     /** A la xarxa local es permet més taxa de bits que el valor per defecte de WebRTC. */
-    private async limitBitrate(pc: RTCPeerConnection) {
-        const maxBitrate = (getGlobalPref(GlobalPref.RELAY_BITRATE) as number) * 1_000_000;
+    /** El pressupost de taxa de bits es reparteix entre els espectadors: amb dos, cadascun en rep la meitat. */
+    private applyBitrates() {
+        const perViewer = (getGlobalPref(GlobalPref.RELAY_BITRATE) as number) * 1_000_000;
+        const count = Math.max(1, this.peers.size);
+        const each = Math.round(Math.min(perViewer, Math.max(RELAY_MIN_BITRATE, RELAY_TOTAL_BITRATE / count)));
+        this.peers.forEach(peer => this.limitBitrate(peer.pc, each));
+    }
+
+    private async limitBitrate(pc: RTCPeerConnection, maxBitrate: number) {
         for (const sender of pc.getSenders()) {
             if (sender.track?.kind !== 'video') {
                 continue;
@@ -648,10 +669,41 @@ export class RelayHost {
                     params.encodings = [{}];
                 }
                 params.encodings[0]!.maxBitrate = maxBitrate;
+                // Si la xarxa o la CPU van justes, es prefereix baixar resolució abans que perdre fluïdesa
+                (params as any).degradationPreference = 'maintain-framerate';
                 await sender.setParameters(params);
             } catch (e) {
                 BxLogger.warning(this.LOG_TAG, 'No es pot fixar la taxa de bits', e);
             }
+        }
+    }
+
+    /**
+     * El mòbil amfitrió recodifica el vídeo per a cada espectador. H.264 té codificador per maquinari a gairebé
+     * tots els Android; VP8/VP9 es codifiquen per programari i saturen la CPU (la imatge va a batzegades).
+     */
+    private preferHardwareCodec(pc: RTCPeerConnection) {
+        try {
+            const caps = RTCRtpSender.getCapabilities('video');
+            if (!caps) {
+                return;
+            }
+
+            const isH264 = (c: RTCRtpCodec) => c.mimeType.toLowerCase() === 'video/h264';
+            const rank = (c: RTCRtpCodec) => (c.sdpFmtpLine?.includes('packetization-mode=1') ? 2 : 0) + (c.sdpFmtpLine?.includes('profile-level-id=42') ? 1 : 0);
+            const h264 = caps.codecs.filter(isH264).sort((a, b) => rank(b) - rank(a));
+            if (!h264.length) {
+                return;
+            }
+
+            const others = caps.codecs.filter(c => !isH264(c));
+            for (const transceiver of pc.getTransceivers()) {
+                if (transceiver.sender.track?.kind === 'video') {
+                    transceiver.setCodecPreferences([...h264, ...others]);
+                }
+            }
+        } catch (e) {
+            BxLogger.warning(this.LOG_TAG, 'No es pot preferir H.264', e);
         }
     }
 

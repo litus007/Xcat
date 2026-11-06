@@ -2,4 +2,10 @@
     <string name="app_name">xCloud Català</string>
     <string name="mic_denied">Sense permís de micròfon, el xat de veu no funcionarà</string>
     <string name="script_missing">No s\'ha trobat l\'script. Compila\'l abans (bun build.ts) i torna a construir l\'app.</string>
+
+    <!-- RelayService (notificació en primer pla) -->
+    <string name="relay_notification_title">xCloud Relay</string>
+    <string name="relay_notification_text">Servei de relay actiu</string>
+    <string name="relay_channel_name">Relay</string>
+    <string name="relay_channel_desc">Notificacions del servei de relay de xarxa local</string>
 </resources>

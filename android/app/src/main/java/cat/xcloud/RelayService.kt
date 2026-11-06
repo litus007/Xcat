@@ -45,8 +45,15 @@ class RelayService : Service() {
             }
         }
 
+        /**
+         * Atura el servei. S'usa stopService (i no startService amb ACTION_STOP): des d'onDestroy l'app ja és
+         * en segon pla i, a Android 8+, startService llança IllegalStateException i tanca l'app.
+         */
         fun stop(context: Context) {
-            context.startService(Intent(context, RelayService::class.java).setAction(ACTION_STOP))
+            try {
+                context.stopService(Intent(context, RelayService::class.java))
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -72,7 +79,8 @@ class RelayService : Service() {
                 isRunning = true
             }
         }
-        return START_STICKY
+        // No enganxós: si el sistema mata el procés, no ha de ressuscitar un servei sense relé ni activitat
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

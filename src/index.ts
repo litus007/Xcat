@@ -78,6 +78,18 @@ if (window.location.pathname.includes('/auth/msa')) {
 
 BxLogger.info('readyState', document.readyState);
 
+if (isFullVersion() && BX_FLAGS.SafariWorkaround && document.readyState !== 'loading' && !UserAgent.isSafari()) {
+    // Fora de Safari (p. ex. Tampermonkey que injecta tard): NO s'atura la càrrega de la pàgina. Fer window.stop()
+    // deixava xbox.com en blanc/penjat. L'script se salta i xCloud funciona sense ell; cal recarregar (Ctrl+F5).
+    console.warn('[xCloud Català] L\'script s\'ha injectat massa tard (readyState=' + document.readyState + '): no s\'executa. Recarrega la pàgina.');
+    const $toast = CE('div', {
+        style: 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;background:#000c;color:#fff;padding:10px 14px;border-radius:6px;font:14px "Segoe UI",Arial,sans-serif;',
+    }, 'xCloud Català: l\'script s\'ha carregat massa tard. Recarrega la pàgina (Ctrl+F5).');
+    document.documentElement.appendChild($toast);
+    window.setTimeout(() => $toast.remove(), 10000);
+    throw new Error('[xCloud Català] Injected too late: script skipped');
+}
+
 if (isFullVersion() && BX_FLAGS.SafariWorkaround && document.readyState !== 'loading') {
     // Stop loading
     window.stop();

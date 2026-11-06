@@ -44,10 +44,17 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
     })
 
     @JavascriptInterface
-    fun startRelayServer(): Int = relay.start(8787)
+    fun startRelayServer(): Int {
+        val port = relay.start(8787)
+        if (port > 0) RelayService.start(activity)
+        return port
+    }
 
     @JavascriptInterface
-    fun stopRelayServer() = relay.stop()
+    fun stopRelayServer() {
+        relay.stop()
+        RelayService.stop(activity)
+    }
 
     // Residu decimal dels desplaçaments relatius del ratolí
     private var remX = 0f
@@ -119,7 +126,11 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
         }
     }
 
-    fun destroy() { server.stop(); relay.stop() }
+    fun destroy() {
+        server.stop()
+        relay.stop()
+        RelayService.stop(activity)
+    }
 
     // ---------------------------------------------------------------- Vibració
 

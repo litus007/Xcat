@@ -311,9 +311,19 @@ const { values, positionals } = parseArgs({
     positionals: string[],
 };
 
-if (!values['version']) {
-    console.log('Missing --version param');
-    sys.exit(-1);
+/**
+ * Versió automàtica (1.AAMMDD.HHMM) quan no es passa --version.
+ * Tampermonkey/Violentmonkey només ofereixen l'actualització si el @version PUJA: amb "1.0.0" fix sempre
+ * diuen que no hi ha res de nou (i només deixen "reinstal·lar"). Cada compilació en té una de més alta.
+ */
+function autoVersion(): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `1.${p(d.getFullYear() % 100)}${p(d.getMonth() + 1)}${p(d.getDate())}.${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+if (!values['version'] || values['version'] === '1.0.0') {
+    values['version'] = autoVersion();
 }
 
 if (values['variant'] !== 'full' && values['variant'] !== 'lite') {

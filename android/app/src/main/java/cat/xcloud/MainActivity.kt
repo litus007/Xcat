@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.Activity
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.ValueCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +60,12 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this)
         setContentView(webView)
         hideSystemBars()
+
+        // Android 13+: sense aquest permís no es veu la notificació del servei del relé (el servei funciona igualment)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
 
         with(webView.settings) {
             javaScriptEnabled = true
@@ -138,6 +145,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 1) return   // el micròfon és el codi 1; el de notificacions no cal tractar-lo
         val request = pendingMicRequest ?: return
         pendingMicRequest = null
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
@@ -175,7 +183,27 @@ class MainActivity : AppCompatActivity() {
         bridge?.onCaptureChanged(hasCapture)
     }
 
-    override fun onPause() { super.onPause(); webView.onPause(); wifiKeeper.release() }
-    override fun onResume() { super.onResume(); webView.onResume(); wifiKeeper.acquire() }
-    override fun onDestroy() { wifiKeeper.release(); bridge?.destroy(); webView.destroy(); super.onDestroy() }
+    override fun onPause() {
+        super.onPause()
+        // Si el relé està actiu, no pausejem el WebView ni alliberem la Wi-Fi:
+        // el servei en primer pla manté el procés viu i els espectadors necessiten el stream.
+        if (!RelayService.isRunning) {
+            webView.onPause()
+            wifiKeeper.release()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        wifiKeeper.acquire()
+    }
+
+    override fun onDestroy() {
+        wifiKeeper.release()
+        bridge?.destroy()
+        // bridge.destroy() ja atura RelayService
+        webView.destroy()
+        super.onDestroy()
+    }
 }

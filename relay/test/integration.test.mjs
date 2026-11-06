@@ -72,7 +72,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
         '@utils/pref-utils': { getGlobalPref: k => prefs[k], getStreamPref: () => false },
         '@utils/toast': { Toast: { show: (...a) => toasts.push(a) } },
         '@utils/translation': { t: (k, v) => k + (v ? ':' + JSON.stringify(v) : '') },
-        '@utils/monkey-patches': { getNativeRTCPeerConnection: () => MockPC, getNativeAudioContext: () => MockAudioContext },
+        '@utils/monkey-patches': { getNativeRTCPeerConnection: () => MockPC, getNativeAudioContext: () => MockAudioContext, getNativeSetLocalDescription: () => MockPC.prototype.setLocalDescription },
         '@utils/bx-event': { BxEvent: { dispatch: (_t, name, data) => events.push([name, data.gamepad.id, data.gamepad.index]) } },
     };
 
@@ -557,5 +557,25 @@ test('si la connexió d\'un espectador falla, o ell demana "resync", rep una ofe
     assert.notEqual(offer3.sid, offer2.sid);
     assert.equal(env.pcs.length, 3);
     env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('quan entra un espectador, l\'amfitrió sense mando físic demana el mando digital (xCloud amaga el seu comandament tàctil)', async () => {
+    const relay = createRelay({ pin: '777888', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    let changes = 0;
+    env.adapter.onRemotesChanged = () => changes++;
+    assert.equal(env.adapter.hostNeedsPad(), false);
+
+    env.adapter.setRemoteInput(1, new Array(17).fill(0), [0, 0, 0, 0]);
+    assert.equal(changes, 1);
+    assert.equal(env.adapter.hostNeedsPad(), true);
+    env.adapter.setRemoteInput(1, new Array(17).fill(0), [0, 0, 0, 0]);   // mateix espectador: no avisa de nou
+    assert.equal(changes, 1);
+
+    env.adapter.removeRemote(1);
+    assert.equal(changes, 2);
+    assert.equal(env.adapter.hostNeedsPad(), false);
     await relay.close();
 });

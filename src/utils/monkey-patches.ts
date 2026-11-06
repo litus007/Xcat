@@ -84,9 +84,12 @@ export function patchRtcCodecs() {
 // repetidor perd la font de vídeo (o es trenca l'àudio del joc) a la primera connexió d'un espectador.
 let NativeRTCPeerConnection: typeof RTCPeerConnection | null = null;
 let NativeAudioContext: typeof AudioContext | null = null;
+let NativeSetLocalDescription: RTCPeerConnection['setLocalDescription'] | null = null;
 
 export const getNativeRTCPeerConnection = (): typeof RTCPeerConnection => NativeRTCPeerConnection ?? window.RTCPeerConnection;
 export const getNativeAudioContext = (): typeof AudioContext => NativeAudioContext ?? window.AudioContext;
+/** setLocalDescription sense el parche de còdec/taxa de bits d'xCloud (el repetidor porta els seus propis valors). */
+export const getNativeSetLocalDescription = (): RTCPeerConnection['setLocalDescription'] => NativeSetLocalDescription ?? RTCPeerConnection.prototype.setLocalDescription;
 
 export function patchRtcPeerConnection() {
     const nativeCreateDataChannel = RTCPeerConnection.prototype.createDataChannel;
@@ -98,6 +101,7 @@ export function patchRtcPeerConnection() {
         return dataChannel;
     }
 
+    NativeSetLocalDescription = RTCPeerConnection.prototype.setLocalDescription;
     const maxVideoBitrateDef = getGlobalPrefDefinition(GlobalPref.STREAM_MAX_VIDEO_BITRATE) as Extract<SettingDefinition, { min: number }>;
     const maxVideoBitrate = getGlobalPref(GlobalPref.STREAM_MAX_VIDEO_BITRATE);
     const codec = getGlobalPref(GlobalPref.STREAM_CODEC_PROFILE);

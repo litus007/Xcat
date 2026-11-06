@@ -25,14 +25,17 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 #note { position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); font-size: 12px; opacity: .8; text-align: center; z-index: 8; pointer-events: none; }
 .hidden { display: none !important; }
 
+/* Mando tàctil: la unitat --k és 1vmin en horitzontal; en vertical es redueix perquè els dos pals i els botons no se solapin */
+:root { --k: 1vmin; }
+@media (orientation: portrait) { :root { --k: 0.62vmin; } }
 /* Mando tàctil */
 #pad { position: fixed; inset: 0; z-index: 7; pointer-events: none; opacity: .7; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #pad > * { position: absolute; pointer-events: auto; touch-action: none; }
-.b { --s: 11vmin; width: var(--s); height: var(--s); border-radius: 50%; background: rgba(30,30,30,.55); border: 2px solid rgba(255,255,255,.8); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 4.4vmin; }
+.b { --s: calc(11 * var(--k)); width: var(--s); height: var(--s); border-radius: 50%; background: rgba(30,30,30,.55); border: 2px solid rgba(255,255,255,.8); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: calc(4.4 * var(--k)); }
 .b.on { background: rgba(255,255,255,.55); color: #000; }
-.b.r { border-radius: 14px; width: 14vmin; }
-.b.sm { --s: 8vmin; font-size: 3.4vmin; }
-.stick { --s: 22vmin; width: var(--s); height: var(--s); border-radius: 50%; background: rgba(30,30,30,.4); border: 2px solid rgba(255,255,255,.6); }
+.b.r { border-radius: 14px; width: calc(14 * var(--k)); }
+.b.sm { --s: calc(8 * var(--k)); font-size: calc(3.4 * var(--k)); }
+.stick { --s: calc(22 * var(--k)); width: var(--s); height: var(--s); border-radius: 50%; background: rgba(30,30,30,.4); border: 2px solid rgba(255,255,255,.6); }
 .stick i { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; border-radius: 50%; background: rgba(255,255,255,.7); pointer-events: none; }
 </style>
 </head>
@@ -316,12 +319,12 @@ addEventListener('keyup', e => { if (e.code in KEYMAP) keys.b[KEYMAP[e.code]] = 
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     pad.appendChild(el);
   };
-  const u = n => `calc(${n} * 1vmin)`;
+  const u = n => `calc(${n} * var(--k))`;
   place('', 'A', { right: u(14), bottom: u(4) }, 0); place('', 'B', { right: u(4), bottom: u(14) }, 1);
   place('', 'X', { right: u(24), bottom: u(14) }, 2); place('', 'Y', { right: u(14), bottom: u(24) }, 3);
   place('r', 'LT', { left: u(3), top: u(3) }, 6); place('r', 'LB', { left: u(19), top: u(3) }, 4);
   place('r', 'RT', { right: u(3), top: u(3) }, 7); place('r', 'RB', { right: u(19), top: u(3) }, 5);
-  place('sm', '⧉', { left: 'calc(50% - 13vmin)', top: u(3) }, 8); place('sm', '⌂', { left: 'calc(50% - 4vmin)', top: u(3) }, 16); place('sm', '☰', { left: 'calc(50% + 5vmin)', top: u(3) }, 9);
+  place('sm', '⧉', { left: 'calc(50% - calc(13 * var(--k)))', top: u(3) }, 8); place('sm', '⌂', { left: 'calc(50% - calc(4 * var(--k)))', top: u(3) }, 16); place('sm', '☰', { left: 'calc(50% + calc(5 * var(--k)))', top: u(3) }, 9);
   place('', '▲', { left: u(15), bottom: u(25) }, 12); place('', '▼', { left: u(15), bottom: u(3) }, 13);
   place('', '◀', { left: u(4), bottom: u(14) }, 14); place('', '▶', { left: u(26), bottom: u(14) }, 15);
 

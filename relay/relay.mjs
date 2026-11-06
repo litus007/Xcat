@@ -485,7 +485,11 @@ export function createRelay(options = {}) {
 }
 
 // ---------------------------------------------------------------- Línia d'ordres
-const isMain = process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url;
+const isMain = (() => {
+    // Només quan s'executa directament (bun relay/relay.mjs). Dins d'Electron o importat com a mòdul no.
+    if (process.versions.electron || !process.argv[1]) return false;
+    try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch (e) { return false; }
+})();
 if (isMain) {
     const args = process.argv.slice(2);
     const arg = (name, fallback) => {

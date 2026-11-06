@@ -13,7 +13,7 @@ Des de l’arrel del projecte:
 
 ```bash
 # 1. Compila l'script
-bun build.ts --version 1.0.0
+bun build.ts
 
 # 2. Instal·la dependències de l'app d'escriptori
 cd desktop
@@ -63,3 +63,9 @@ Sortida a `desktop/release/` (NSIS / portable a Windows). Usa `icon.ico` / `icon
 | `preload.cjs` | `window.AppInterface.startRelayServer()` com a l’APK |
 | `icon.png` / `icon.ico` | Icona de l’app (fons verd Xbox + mando) |
 | `dist/*.user.js` | Script injectat abans del JS de xbox.com |
+
+## Si es queda en negre
+- Es mostra una pàgina d'error amb el motiu si la càrrega falla (Ctrl+R per reintentar).
+- Si la finestra és negra per la GPU: `XCAT_NO_GPU=1 npm start` (Windows PowerShell: `$env:XCAT_NO_GPU=1; npm start`).
+- Les traces es veuen al terminal des d'on has fet `npm start` (línies `[desktop]` i `[page]`).
+- L'script s'injecta des de `preload.cjs` (no per CDP); `XCAT_START_URL` permet provar amb una altra URL.

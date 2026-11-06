@@ -6,7 +6,7 @@
  * 3. Injecta l'script a document-start (com l'APK) via CDP
  *
  * Ús (des de la carpeta desktop/):
- *   # abans: bun build.ts --version 1.0.0  (des de l'arrel)
+ *   # abans: bun build.ts  (des de l'arrel)
  *   npm install && npm start
  */
 
@@ -19,14 +19,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 const RELAY_PORT_DEFAULT = 8787;
-const START_URL = 'https://www.xbox.com/play';
+const START_URL = process.env.XCAT_START_URL || 'https://www.xbox.com/play';
 const ICON_PATH = path.join(__dirname, 'icon.png');
 
 let mainWindow = null;
 let relay = null;
 let relayPort = 0;
 let userScript = '';
-let earlyInjectionReady = false;
 
 // ---------------------------------------------------------------- Rutes
 
@@ -55,7 +54,7 @@ function loadUserScript() {
   );
   if (!p) {
     console.error('[desktop] FALTA dist/xcloud-catala.user.js');
-    console.error('[desktop] Compila abans des de l\'arrel:  bun build.ts --version 1.0.0');
+    console.error('[desktop] Compila abans des de l\'arrel:  bun build.ts');
     return '';
   }
   let code = fs.readFileSync(p, 'utf8');
@@ -113,44 +112,10 @@ function stripCsp() {
 }
 
 /**
- * Equivalent a WebViewCompat.addDocumentStartJavaScript / @run-at document-start.
- * Registra l'script perquè s'executi a CADA document nou abans del JS de la pàgina.
+ * La injecció a document-start la fa preload.cjs (webFrame.executeJavaScript, abans del JS de la pàgina).
+ * Abans es feia per CDP (webContents.debugger) i es quedava esperant sense resoldre's: loadURL no s'executava mai
+ * i la finestra restava negra.
  */
-async function setupEarlyInjection(webContents) {
-  if (!userScript) {
-    console.warn('[desktop] Sense script: no es fa injecció');
-    return;
-  }
-
-  try {
-    if (!webContents.debugger.isAttached()) {
-      webContents.debugger.attach('1.3');
-    }
-    await webContents.debugger.sendCommand('Page.enable');
-    await webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-      source: userScript,
-      runImmediately: true,
-    });
-    earlyInjectionReady = true;
-    console.log('[desktop] Injecció document-start registrada (CDP)');
-  } catch (e) {
-    console.error('[desktop] CDP no disponible, es farà servir fallback dom-ready:', e.message);
-    earlyInjectionReady = false;
-  }
-}
-
-/** Fallback si CDP falla: injecta quan el DOM és a punt (més tard, però millor que res). */
-async function injectFallback(webContents) {
-  if (!userScript || earlyInjectionReady) return;
-  const url = webContents.getURL();
-  if (!url.includes('xbox.com')) return;
-  try {
-    await webContents.executeJavaScript(userScript, true);
-    console.log('[desktop] Script injectat (fallback) a', url);
-  } catch (e) {
-    console.error('[desktop] Error injectant (fallback):', e.message);
-  }
-}
 
 // ---------------------------------------------------------------- Finestra
 
@@ -188,12 +153,19 @@ function createWindow() {
 
   mainWindow.setMenuBarVisibility(false);
 
-  // Registra la injecció ABANS de carregar la URL
-  mainWindow.webContents.on('did-attach-webview', () => {});
-
-  // Fallback per si CDP no ha funcionat
-  mainWindow.webContents.on('dom-ready', () => {
-    injectFallback(mainWindow.webContents);
+  // Diagnòstic: si la càrrega falla es mostra el motiu en lloc d'una pantalla negra
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    console.error(`[desktop] Ha fallat la càrrega (${code} ${desc}): ${url}`);
+    if (isMainFrame && code !== -3) {
+      const html = `<body style="background:#0b0b0b;color:#eee;font:16px Segoe UI,Arial;padding:40px"><h2>No s'ha pogut carregar Xbox Cloud Gaming</h2><p>${desc} (${code})</p><p>${url}</p><p>Comprova la connexió i prem Ctrl+R per tornar-ho a provar.</p></body>`;
+      mainWindow?.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    }
+  });
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[desktop] El procés de la pàgina ha caigut:', details.reason);
+  });
+  mainWindow.webContents.on('did-finish-load', () => {
+    console.log('[desktop] Pàgina carregada:', mainWindow?.webContents.getURL());
   });
 
   // Log d'errors de pàgina (ajuda a depurar)
@@ -216,10 +188,7 @@ function createWindow() {
 
   mainWindow.on('closed', () => { mainWindow = null; });
 
-  // setupEarlyInjection és async: cal esperar abans de loadURL
-  setupEarlyInjection(mainWindow.webContents).then(() => {
-    mainWindow.loadURL(START_URL);
-  });
+  mainWindow.loadURL(START_URL);
 }
 
 function buildMenu() {
@@ -252,18 +221,6 @@ function buildMenu() {
             mainWindow?.webContents.executeJavaScript(`alert(${JSON.stringify(msg)})`);
           },
         },
-        {
-          label: 'Reinjecta l\'script',
-          click: async () => {
-            if (!mainWindow || !userScript) return;
-            try {
-              await mainWindow.webContents.executeJavaScript(userScript, true);
-              console.log('[desktop] Reinjecció manual OK');
-            } catch (e) {
-              console.error('[desktop] Reinjecció fallida:', e.message);
-            }
-          },
-        },
         { type: 'separator' },
         { role: 'quit', label: 'Surt' },
       ],
@@ -275,19 +232,21 @@ function buildMenu() {
 // ---------------------------------------------------------------- IPC
 
 function setupIpc() {
+  ipcMain.on('userscript:get', (event) => {
+    event.returnValue = userScript;
+  });
   ipcMain.on('relay:start', (event) => {
     event.returnValue = relayPort || RELAY_PORT_DEFAULT;
   });
-  ipcMain.on('relay:stop', () => {});
-  ipcMain.on('shell:open', (_e, url) => {
-    if (typeof url === 'string' && /^https?:/i.test(url)) shell.openExternal(url);
-  });
-  ipcMain.on('app:quit', () => app.quit());
 }
 
 // ---------------------------------------------------------------- Arrencada
 
+if (process.env.XCAT_NO_GPU) app.disableHardwareAcceleration();
+
 app.whenReady().then(async () => {
+  // UA sense «Electron/x»: xbox.com no ha de veure un navegador desconegut
+  session.defaultSession.setUserAgent(app.userAgentFallback.replace(/\s(Electron|xcloud-catala-desktop)\/\S+/g, ''));
   userScript = loadUserScript();
   setupIpc();
   stripCsp();

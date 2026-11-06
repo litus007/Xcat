@@ -3,6 +3,7 @@ import { BxEventBus } from "@utils/bx-event-bus";
 import { CE } from "@utils/html";
 import { getGlobalPref } from "@utils/pref-utils";
 import { GamepadAdapter, XAxis, XKey } from "@modules/gamepad-adapter";
+import { STATES } from "@utils/global";
 
 type ButtonDef = { key: XKey; label: string; cls: string };
 
@@ -34,16 +35,37 @@ export class VirtualPad {
 
     private $root: HTMLElement | null = null;
     private haptics = true;
+    private playing = false;
     private readonly adapter = GamepadAdapter.getInstance();
 
     /** Ha de cridar-se un cop a l'arrencada. */
     setup() {
-        BxEventBus.Stream.on('state.playing', () => this.refresh());
-        BxEventBus.Stream.on('state.stopped', () => this.hide());
+        BxEventBus.Stream.on('state.playing', () => { this.playing = true; this.refresh(); });
+        BxEventBus.Stream.on('state.stopped', () => { this.playing = false; this.hide(); });
+        this.adapter.onRemotesChanged = () => this.onRemotesChanged();
+    }
+
+    /** Es mostra si l'usuari l'ha activat, o si un espectador deixa l'amfitrió (mòbil/tauleta) sense comandament tàctil. */
+    private shouldShow(): boolean {
+        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED) || (!!STATES.userAgent.capabilities.touch && this.adapter.hostNeedsPad());
+    }
+
+    private onRemotesChanged() {
+        if (!this.playing) {
+            return;
+        }
+
+        const want = this.shouldShow();
+        if (want && !this.$root) {
+            this.haptics = !!getGlobalPref(GlobalPref.VIRTUAL_PAD_HAPTICS);
+            this.show();
+        } else if (!want && this.$root) {
+            this.hide();
+        }
     }
 
     private refresh() {
-        if (!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED)) {
+        if (!this.shouldShow()) {
             this.hide();
             return;
         }
