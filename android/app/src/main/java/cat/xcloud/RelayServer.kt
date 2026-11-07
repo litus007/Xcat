@@ -42,7 +42,8 @@ class RelayServer(
     companion object {
         const val DISCOVERY_PORT = 8788
         private const val GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        private const val HOST_ORIGIN = "https://www.xbox.com"
+        // xCloud viu a www.xbox.com/play (web clàssica) i a play.xbox.com (web nova, nov. 2026)
+        private val HOST_ORIGINS = setOf("https://www.xbox.com", "https://play.xbox.com")
         private const val APP_VIEWER_ORIGIN = "https://appassets.androidplatform.net"
         private const val INPUT_FRAME_SIZE = 26
         private const val MAX_PAYLOAD = 64 * 1024
@@ -303,7 +304,7 @@ class RelayServer(
 
             val origin = headers["origin"]
             if (role == "host") {
-                if (!isLoopback(socket.inetAddress.hostAddress ?: "") || origin != HOST_ORIGIN) {
+                if (!isLoopback(socket.inetAddress.hostAddress ?: "") || HOST_ORIGINS.none { it == origin }) {
                     respond(socket, "403 Forbidden", null, ByteArray(0)); return
                 }
             } else {

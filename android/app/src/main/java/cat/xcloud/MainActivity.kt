@@ -89,7 +89,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.script_missing, Toast.LENGTH_LONG).show()
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // Injecció abans de qualsevol codi de la pàgina (equivalent a @run-at document-start)
-            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("https://www.xbox.com"))
+            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("https://www.xbox.com", "https://play.xbox.com"))
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -132,7 +132,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val url = intent?.data?.toString()?.takeIf { it.startsWith("https://www.xbox.com/") }
+        val url = intent?.data?.toString()?.takeIf { it.startsWith("https://www.xbox.com/") || it.startsWith("https://play.xbox.com/") }
             ?: "https://www.xbox.com/play"
         if (savedInstanceState == null) webView.loadUrl(url) else webView.restoreState(savedInstanceState)
     }

@@ -20,7 +20,7 @@ import { Patcher } from "@/modules/patcher/patcher";
 import { RemotePlayManager } from "@/modules/remote-play-manager";
 import { onHistoryChanged, patchHistoryMethod } from "@utils/history";
 import { disableAdobeAudienceManager, patchAudioContext, patchCanvasContext, patchMeControl, patchPointerLockApi, patchRtcCodecs, patchRtcPeerConnection, patchVideoApi } from "@utils/monkey-patches";
-import { AppInterface, STATES } from "@utils/global";
+import { AppInterface, STATES, SCRIPT_VERSION } from "@utils/global";
 import { BxLogger } from "@utils/bx-logger";
 import { GameBar } from "./modules/game-bar/game-bar";
 import { ScreenshotManager } from "./utils/screenshot-manager";
@@ -54,11 +54,21 @@ import { NetworkProfiles } from "./modules/network/network-profiles";
 import { ConnectionMonitor } from "./modules/network/connection-monitor";
 import { ScreenWakeLock } from "./modules/screen-wake-lock";
 import { RelayHost } from "./modules/relay/relay-host";
+import { NewSiteSupport } from "./modules/ui/new-site-support";
+import { isNewXcloudSite, skipModule } from "@utils/site";
 
 SettingsManager.getInstance();
 
-// Handle login page
-if (window.location.pathname.includes('/auth/msa')) {
+// Línia de diagnòstic (sempre visible a la consola): confirma que l'script s'ha executat i a quina pàgina
+console.info(`[xCloud Català] v${SCRIPT_VERSION} carregat a ${window.location.href} (readyState=${document.readyState})`);
+(window as any).XCAT = { version: SCRIPT_VERSION, newSite: isNewXcloudSite() };
+if (skipModule('all')) {
+    console.info('[xCloud Català] desactivat (localStorage["xcat.skip"] conté "all")');
+    throw new Error('[xCloud Català] Disabled by localStorage xcat.skip');
+}
+
+// Handle login page (només a la web clàssica)
+if (!isNewXcloudSite() && window.location.pathname.includes('/auth/msa')) {
     const nativePushState = window.history['pushState'];
     window.history['pushState'] = function(...args: any[]) {
         const url = args[2];
@@ -165,8 +175,10 @@ if (isFullVersion() && BX_FLAGS.SafariWorkaround && document.readyState !== 'loa
     throw new Error('[xCloud Català] Executing workaround for Safari');
 }
 
-// Make sure it only run on /play
-if (!window.location.pathname.match(/^\/[a-zA-Z]{2}-[a-zA-Z]{2}\/play/)) {
+// Make sure it only run on /play (web clàssica) o a play.xbox.com (web nova)
+if (isNewXcloudSite()) {
+    NewSiteSupport.setup();
+} else if (!window.location.pathname.match(/^\/[a-zA-Z]{2}-[a-zA-Z]{2}\/play/)) {
     throw new Error('[xCloud Català] Not xCloud page');
 }
 
@@ -184,7 +196,8 @@ window.addEventListener('load', e => {
 });
 
 document.addEventListener('readystatechange', e => {
-    if (document.readyState !== 'interactive') {
+    // Aquesta part (sessió, seccions i fonts) és per a la web clàssica
+    if (document.readyState !== 'interactive' || isNewXcloudSite()) {
         return;
     }
 
@@ -229,8 +242,11 @@ window.addEventListener(BxEvent.POPSTATE, onHistoryChanged);
 window.addEventListener('popstate', onHistoryChanged);
 
 // Make pushState/replaceState methods dispatch BxEvent.POPSTATE event
-window.history.pushState = patchHistoryMethod('pushState');
-window.history.replaceState = patchHistoryMethod('replaceState');
+// (no es toca a la web nova: React Router fa servir history.pushState/replaceState i no cal substituir-los)
+if (!isNewXcloudSite()) {
+    window.history.pushState = patchHistoryMethod('pushState');
+    window.history.replaceState = patchHistoryMethod('replaceState');
+}
 
 BxEventBus.Script.on('ui.header.rendered', () => {
     HeaderSection.getInstance().checkHeader();
@@ -433,12 +449,12 @@ isFullVersion() && window.addEventListener(BxEvent.CAPTURE_SCREENSHOT, e => {
 function main() {
     // Mando virtual Xbox: ha d'instal·lar-se abans que el mòdul de ratolí i teclat
     if (isFullVersion()) {
-        GamepadAdapter.getInstance().install();
-        VirtualPad.getInstance().setup();
+        !skipModule('gamepad') && GamepadAdapter.getInstance().install();
+        !skipModule('virtualpad') && VirtualPad.getInstance().setup();
         NetworkProfiles.setup();
         ConnectionMonitor.getInstance().setup();
         ScreenWakeLock.setup();
-        RelayHost.getInstance().setup();
+        !skipModule('relay') && RelayHost.getInstance().setup();
     }
 
     if (isFullVersion()) {
@@ -451,22 +467,33 @@ function main() {
     StreamSettings.setup();
 
     // Monkey patches
-    patchRtcPeerConnection();
+    !skipModule('rtc') && patchRtcPeerConnection();
     patchRtcCodecs();
-    interceptHttpRequests();
-    patchVideoApi();
-    patchCanvasContext();
+    // A la web nova (play.xbox.com) NO es toquen ni les peticions de xarxa (els interceptors estan fets per als
+    // fluxos de la web clàssica i podien alterar peticions com el keepalive de Remote Play) ni el context WebGL
+    // (patchCanvasContext desactiva l'antialias i força la GPU de baix consum, i la web nova dibuixa amb Babylon.js).
+    // Resolució, estadístiques i Remote Play ja són natius a la web nova.
+    if (!isNewXcloudSite()) {
+        interceptHttpRequests();
+    }
+    !skipModule('video') && patchVideoApi();
+    if (!isNewXcloudSite()) {
+        patchCanvasContext();
+    }
     isFullVersion() && AppInterface && patchPointerLockApi();
 
     getGlobalPref(GlobalPref.AUDIO_VOLUME_CONTROL_ENABLED) && patchAudioContext();
 
-    if (getGlobalPref(GlobalPref.BLOCK_TRACKING)) {
+    // Els parches de bloqueig de telemetria toquen objectes globals de la web clàssica (MSA/MeControl, adobe)
+    if (getGlobalPref(GlobalPref.BLOCK_TRACKING) && !isNewXcloudSite()) {
         patchMeControl();
         disableAdobeAudienceManager();
     }
 
-    // Setup UI
-    addCss();
+    // Setup UI. A la web nova el CSS i el botó els injecta NewSiteSupport quan la pàgina ja s'ha hidratat
+    if (!isNewXcloudSite()) {
+        addCss();
+    }
 
     StreamStatsCollector.setupEvents();
     StreamBadges.setupEvents();
@@ -479,10 +506,13 @@ function main() {
 
         DeviceVibrationManager.getInstance();
 
-        Patcher.init();
+        // Patcher.init() substitueix Function.prototype.bind amb una heurística pensada per al webpack de la web
+        // clàssica; a la web nova (codi minificat amb noms curts) trencaria funcions que no li toquen.
+        !isNewXcloudSite() && Patcher.init();
         disablePwa();
 
-        if (getGlobalPref(GlobalPref.TOUCH_CONTROLLER_MODE) === TouchControllerMode.ALL) {
+        // El comandament tàctil d'xCloud (i el seu parche) només existeix a la web clàssica
+        if (!isNewXcloudSite() && getGlobalPref(GlobalPref.TOUCH_CONTROLLER_MODE) === TouchControllerMode.ALL) {
             TouchController.setup();
         }
 

@@ -49,7 +49,7 @@ export function createRelay(options = {}) {
     const {
         maxViewers = 3,
         pin = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0'),
-        hostOrigins = ['https://www.xbox.com'],
+        hostOrigins = ['https://www.xbox.com', 'https://play.xbox.com'],
         viewerHtml = '<h1>Espectador no disponible</h1>',
         log = () => {},
         urlsProvider = lanUrls,

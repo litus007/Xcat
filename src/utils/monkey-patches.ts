@@ -1,4 +1,5 @@
 import { BxEvent } from "@utils/bx-event";
+import { isNewXcloudSite } from "@utils/site";
 import { STATES } from "@utils/global";
 import { BxLogger } from "@utils/bx-logger";
 import { patchSdpBitrate, setCodecPreferences } from "./sdp";
@@ -60,6 +61,13 @@ export function patchVideoApi() {
         // Video tag is stream player
         if (!this.src && $parent?.dataset.testid === 'media-container') {
             this.addEventListener('loadedmetadata', showFunc, { once: true });
+        } else if (!this.src && isNewXcloudSite()) {
+            // Web nova (play.xbox.com): el DOM és un altre. El vídeo de la partida és el que rep un MediaStream
+            // amb pista de vídeo (WebRTC); així s'activen el relé, el mando digital, etc.
+            const stream = this.srcObject;
+            if (stream instanceof MediaStream && stream.getVideoTracks().length > 0) {
+                this.addEventListener('loadedmetadata', showFunc, { once: true });
+            }
         }
 
         return nativePlay.apply(this);
@@ -131,8 +139,9 @@ export function patchRtcPeerConnection() {
     const OrgRTCPeerConnection = window.RTCPeerConnection;
     NativeRTCPeerConnection = OrgRTCPeerConnection;
     // @ts-ignore
-    window.RTCPeerConnection = function() {
-        const conn = new OrgRTCPeerConnection();
+    // Es reenvien els arguments (configuració ICE, bundlePolicy...) tal com els passa la pàgina
+    window.RTCPeerConnection = function(...args: any[]) {
+        const conn = new OrgRTCPeerConnection(...args);
         STATES.currentStream.peerConnection = conn;
 
         conn.addEventListener('connectionstatechange', e => {

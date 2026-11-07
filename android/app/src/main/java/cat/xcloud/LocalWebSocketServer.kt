@@ -15,7 +15,7 @@ import java.util.concurrent.CopyOnWriteArraySet
  * amb l'origen indicat (la pàgina xbox.com dins del WebView). Així cap altra app o pàgina pot connectar-s'hi.
  */
 class LocalWebSocketServer(
-    private val allowedOrigin: String,
+    private val allowedOrigins: Set<String>,
     private val onClientConnected: (LocalWebSocketServer.Client) -> Unit,
 ) {
     private var server: ServerSocket? = null
@@ -112,7 +112,7 @@ class LocalWebSocketServer(
 
         val key = headers["sec-websocket-key"]
         val isUpgrade = headers["upgrade"]?.equals("websocket", ignoreCase = true) == true
-        if (!isUpgrade || key == null || headers["origin"] != allowedOrigin) {
+        if (!isUpgrade || key == null || allowedOrigins.none { it == headers["origin"] }) {
             out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             out.flush()
             return false

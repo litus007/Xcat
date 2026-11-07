@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
 class AppBridge(private val activity: MainActivity, private val webView: WebView) {
 
     private val ui = Handler(Looper.getMainLooper())
-    private val server = LocalWebSocketServer("https://www.xbox.com") { client ->
+    private val server = LocalWebSocketServer(setOf("https://www.xbox.com", "https://play.xbox.com")) { client ->
         // Versió del protocol: [127][uint16 = 2]
         client.sendBinary(byteArrayOf(127, 0, 2))
     }
