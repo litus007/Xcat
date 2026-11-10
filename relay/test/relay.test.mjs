@@ -363,3 +363,28 @@ test('reconnexió sense permís: un dispositiu admès fa poc torna a entrar sol,
     await retry.json('waiting');
     await relay.close();
 });
+
+test('mode només mando: el relé avisa l\'amfitrió amb padOnly (viewer-joined i hello) i el mando funciona sense vídeo', async () => {
+    const { relay, port } = await setup();
+    const origin = `http://127.0.0.1:${port}`;
+    const host = await connect(port, { role: 'host', origin: XBOX });
+    await host.json('hello');
+
+    const v = await connect(port, { role: 'viewer', origin });
+    v.sendJson({ type: 'join', pin: '123456', name: 'Mòbil', padOnly: true });
+    await v.json('joined');
+    const joined = await host.json('viewer-joined');
+    assert.equal(joined.padOnly, true);
+
+    // Un espectador normal no porta el flag
+    const w = await connect(port, { role: 'viewer', origin });
+    w.sendJson({ type: 'join', pin: '123456', name: 'TV' });
+    await w.json('joined');
+    assert.equal((await host.json('viewer-joined')).padOnly, false);
+
+    // Si l'amfitrió torna a connectar-se, el «hello» també ho diu
+    const host2 = await connect(port, { role: 'host', origin: XBOX });
+    const hello = await host2.json('hello');
+    assert.deepEqual(hello.viewers.map(x => [x.name, x.padOnly]).sort(), [['Mòbil', true], ['TV', false]]);
+    await relay.close();
+});

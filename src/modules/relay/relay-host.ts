@@ -21,7 +21,12 @@ const MAX_PEER_REBUILDS = 6;        // reconstruccions seguides sense arribar a 
 const JOIN_RETRY_MS = 1000;         // reintents mentre encara no hi ha vídeo per reenviar
 const JOIN_RETRIES = 15;
 const RELAY_TOTAL_BITRATE = 12_000_000; // pressupost total cap als espectadors: la Wi-Fi de l'amfitrió també rep el vídeo d'xCloud
+const RELAY_TOTAL_BITRATE_SAME_RES = 16_000_000; // amb «igual que l'amfitrió» (p. ex. 1080p) cal més taxa de bits perquè no es vegi pixelat
 const RELAY_MIN_BITRATE = 3_000_000;
+const ADAPT_INTERVAL_MS = 2500;        // cada quant es mira si el dispositiu que comparteix va just
+const ADAPT_STEPS = [1, 1.5, 2];        // multiplicadors extra de reducció de resolució (0 = cap)
+const ADAPT_BAD_TICKS = 2;              // mostrejos seguits "limitat per CPU" abans de baixar un graó
+const ADAPT_GOOD_TICKS = 12;            // mostrejos seguits bons abans de tornar a pujar un graó
 const TRUSTED_KEY = 'BetterXcloud.RelayTrusted';
 const MAX_TRUSTED = 20;
 
@@ -34,6 +39,9 @@ type Peer = {
     pendingCandidates: RTCIceCandidateInit[];
     hasRemoteDescription: boolean;
     queue: Promise<void>;               // la senyalització es processa en ordre (evita candidats abans de l'oferta)
+    adaptStep: number;                  // índex a ADAPT_STEPS (0 = sense reducció extra)
+    badTicks: number;
+    goodTicks: number;
     rebuilds: number;
     disconnectTimer: number | null;
 };
@@ -62,9 +70,12 @@ export class RelayHost {
     private diagTimer: number | null = null;
     private warnedUnavailable = false;
     private peers = new Map<number, Peer>();
-    private viewers = new Map<number, { name: string; vsid: number }>();
+    // padOnly: espectador que només fa de mando (sense vídeo ni connexió WebRTC)
+    private viewers = new Map<number, { name: string; vsid: number; padOnly: boolean }>();
     private lastRebuild = new Map<number, number>();
     private source: RTCPeerConnection | null = null;   // connexió d'xCloud d'on surt el vídeo (fixada en començar)
+    private sourceHeight = 0;                          // alçada del vídeo de la partida (per calcular la reducció)
+    private adaptTimer: number | null = null;
     private info: { pin: string; urls: string[]; name?: string } | null = null;
     private audio: { ctx: AudioContext; sink: HTMLAudioElement; track: MediaStreamTrack } | null = null;
 
@@ -105,6 +116,7 @@ export class RelayHost {
         this.active = true;
         this.source = source;
         this.warnedUnavailable = false;
+        this.adaptTimer = window.setInterval(() => this.adaptPeers(), ADAPT_INTERVAL_MS);
         this.connect();
     }
 
@@ -114,7 +126,8 @@ export class RelayHost {
         this.heartbeatTimer && window.clearInterval(this.heartbeatTimer);
         this.graceTimer && window.clearTimeout(this.graceTimer);
         this.diagTimer && window.clearInterval(this.diagTimer);
-        this.retryTimer = this.heartbeatTimer = this.graceTimer = this.diagTimer = null;
+        this.adaptTimer && window.clearInterval(this.adaptTimer);
+        this.retryTimer = this.heartbeatTimer = this.graceTimer = this.diagTimer = this.adaptTimer = null;
 
         const ws = this.ws;
         this.ws = null;
@@ -247,7 +260,7 @@ export class RelayHost {
                 this.onHello(msg);
                 break;
             case 'viewer-joined':
-                this.onViewerJoined(msg.id, msg.name, msg.vsid);
+                this.onViewerJoined(msg.id, msg.name, msg.vsid, 0, !!msg.padOnly);
                 break;
             case 'viewer-left':
                 this.onViewerLeft(msg.id);
@@ -267,8 +280,18 @@ export class RelayHost {
         this.graceTimer = null;
 
         // Reconciliació: s'eliminen els parells d'espectadors que ja no hi són i es mantenen els que van bé
-        const listed = new Map<number, { name: string; vsid: number }>((msg.viewers || []).map((v: any) => [v.id, { name: v.name, vsid: v.vsid }]));
+        const listed = new Map<number, { name: string; vsid: number; padOnly: boolean }>(
+            (msg.viewers || []).map((v: any) => [v.id, { name: v.name, vsid: v.vsid, padOnly: !!v.padOnly }]),
+        );
+        const previous = this.viewers;
         this.viewers = new Map(listed);
+
+        // Els espectadors només-mando no tenen parell WebRTC: el seu mando virtual també s'ha d'oblidar si ja no hi són
+        previous.forEach((v, id) => {
+            if (!this.peers.has(id) && (!listed.has(id) || listed.get(id)!.vsid !== v.vsid)) {
+                this.adapter.removeRemote(id);
+            }
+        });
         for (const [id, peer] of Array.from(this.peers.entries())) {
             if (!listed.has(id) || listed.get(id)!.vsid !== peer.vsid) {
                 this.closePeer(peer);
@@ -448,8 +471,16 @@ export class RelayHost {
         return track || null;
     }
 
-    private onViewerJoined(id: number, name: string, vsid: number, attempt = 0) {
-        this.viewers.set(id, { name, vsid });
+    private onViewerJoined(id: number, name: string, vsid: number, attempt = 0, padOnly?: boolean) {
+        const previous = this.viewers.get(id);
+        const only = padOnly ?? (previous && previous.vsid === vsid ? previous.padOnly : false);
+
+        // Mateixa id amb una altra unió: l'estat antic (inclòs el mando virtual) s'oblida del tot
+        if (previous && previous.vsid !== vsid && !this.peers.has(id)) {
+            this.adapter.removeRemote(id);
+        }
+
+        this.viewers.set(id, { name, vsid, padOnly: only });
 
         // Mateixa unió i la connexió va bé: no es fa res (el relé informa dues vegades en tornar el host)
         const existing = this.peers.get(id);
@@ -465,6 +496,12 @@ export class RelayHost {
                 // inclòs el mando virtual, perquè no en quedi un de repetit
                 this.adapter.removeRemote(id);
             }
+        }
+
+        // Només mando: no hi ha vídeo ni WebRTC, el relé ja porta les ordres del mando
+        if (only) {
+            this.showPill(true);
+            return;
         }
 
         this.createPeer(id, name, vsid, attempt, existing && existing.vsid === vsid ? existing.rebuilds : 0);
@@ -498,7 +535,7 @@ export class RelayHost {
         const peer: Peer = {
             id, name, sid, vsid, pc,
             pendingCandidates: [], hasRemoteDescription: false,
-            queue: Promise.resolve(), rebuilds, disconnectTimer: null,
+            queue: Promise.resolve(), adaptStep: 0, badTicks: 0, goodTicks: 0, rebuilds, disconnectTimer: null,
         };
         this.peers.set(id, peer);
 
@@ -595,6 +632,10 @@ export class RelayHost {
         // L'espectador demana una connexió nova (vídeo aturat, canvi de xarxa...)
         if (data.type === 'resync') {
             const viewer = this.viewers.get(from);
+            if (viewer?.padOnly) {
+                return; // sense vídeo no hi ha res a refer
+            }
+
             if (this.peers.has(from)) {
                 this.rebuildPeer(from, 'resync');
             } else if (viewer) {
@@ -649,15 +690,47 @@ export class RelayHost {
     }
 
     /** A la xarxa local es permet més taxa de bits que el valor per defecte de WebRTC. */
-    /** El pressupost de taxa de bits es reparteix entre els espectadors: amb dos, cadascun en rep la meitat. */
-    private applyBitrates() {
-        const perViewer = (getGlobalPref(GlobalPref.RELAY_BITRATE) as number) * 1_000_000;
-        const count = Math.max(1, this.peers.size);
-        const each = Math.round(Math.min(perViewer, Math.max(RELAY_MIN_BITRATE, RELAY_TOTAL_BITRATE / count)));
-        this.peers.forEach(peer => this.limitBitrate(peer.pc, each));
+    /** Alçada actual del vídeo de la partida (de les estadístiques de recepció d'xCloud). */
+    private async refreshSourceHeight() {
+        try {
+            const stats = await this.source?.getStats();
+            stats?.forEach((r: any) => {
+                if (r.type === 'inbound-rtp' && r.kind === 'video' && r.frameHeight) {
+                    this.sourceHeight = r.frameHeight;
+                }
+            });
+        } catch (e) {}
     }
 
-    private async limitBitrate(pc: RTCPeerConnection, maxBitrate: number) {
+    /** Factor de reducció de resolució d'un espectador: el límit d'alçada configurat i, a sobre, l'adaptació automàtica. */
+    /** Límit d'alçada per espectador; 0 = igual que la partida de l'amfitrió (mode per defecte, sense reduccions). */
+    private maxHeight(): number {
+        return parseInt(String(getGlobalPref(GlobalPref.RELAY_MAX_HEIGHT)), 10) || 0;
+    }
+
+    private scaleFor(peer: Peer): number {
+        const maxHeight = this.maxHeight();
+        if (!maxHeight) {
+            return 1; // els espectadors reben la mateixa resolució que l'amfitrió
+        }
+
+        const base = this.sourceHeight ? Math.max(1, this.sourceHeight / maxHeight) : 1;
+        return Math.round(base * ADAPT_STEPS[peer.adaptStep]! * 100) / 100;
+    }
+
+    /** El pressupost de taxa de bits es reparteix entre els espectadors: amb dos, cadascun en rep la meitat. */
+    private async applyBitrates() {
+        await this.refreshSourceHeight();
+
+        const perViewer = (getGlobalPref(GlobalPref.RELAY_BITRATE) as number) * 1_000_000;
+        const count = Math.max(1, this.peers.size);
+        const keepResolution = !this.maxHeight();
+        const total = keepResolution ? RELAY_TOTAL_BITRATE_SAME_RES : RELAY_TOTAL_BITRATE;
+        const each = Math.round(Math.min(perViewer, Math.max(RELAY_MIN_BITRATE, total / count)));
+        this.peers.forEach(peer => this.limitBitrate(peer.pc, each, this.scaleFor(peer), keepResolution));
+    }
+
+    private async limitBitrate(pc: RTCPeerConnection, maxBitrate: number, scale = 1, keepResolution = false) {
         for (const sender of pc.getSenders()) {
             if (sender.track?.kind !== 'video') {
                 continue;
@@ -669,12 +742,73 @@ export class RelayHost {
                     params.encodings = [{}];
                 }
                 params.encodings[0]!.maxBitrate = maxBitrate;
-                // Si la xarxa o la CPU van justes, es prefereix baixar resolució abans que perdre fluïdesa
-                (params as any).degradationPreference = 'maintain-framerate';
+                params.encodings[0]!.scaleResolutionDownBy = Math.max(1, scale);
+                // Mode «igual que l'amfitrió»: la resolució no es toca mai (si va just, baixen els fotogrames).
+                // Amb un límit configurat: es prefereix baixar resolució abans que perdre fluïdesa.
+                (params as any).degradationPreference = keepResolution ? 'maintain-resolution' : 'maintain-framerate';
                 await sender.setParameters(params);
             } catch (e) {
                 BxLogger.warning(this.LOG_TAG, 'No es pot fixar la taxa de bits', e);
             }
+        }
+    }
+
+    /**
+     * Adaptació automàtica: si el navegador diu que la codificació va limitada per la CPU del dispositiu que comparteix,
+     * es baixa la resolució d'aquell espectador un graó; quan fa estona que va bé, es torna a pujar.
+     */
+    private adaptPeers() {
+        this.peers.forEach(peer => this.adaptPeer(peer));
+    }
+
+    private async adaptPeer(peer: Peer) {
+        // Amb «igual que l'amfitrió» no hi ha adaptació: la resolució es manté
+        if (!this.maxHeight()) {
+            return;
+        }
+
+        if (peer.pc.connectionState !== 'connected' || typeof peer.pc.getStats !== 'function') {
+            return;
+        }
+
+        let reason = 'none';
+        try {
+            const stats = await peer.pc.getStats();
+            stats.forEach((r: any) => {
+                if (r.type === 'outbound-rtp' && r.kind === 'video') {
+                    reason = r.qualityLimitationReason || 'none';
+                }
+            });
+        } catch (e) {
+            return;
+        }
+
+        if (this.peers.get(peer.id) !== peer) {
+            return;
+        }
+
+        if (reason === 'cpu') {
+            peer.goodTicks = 0;
+            peer.badTicks++;
+            if (peer.badTicks >= ADAPT_BAD_TICKS && peer.adaptStep < ADAPT_STEPS.length - 1) {
+                peer.adaptStep++;
+                peer.badTicks = 0;
+                BxLogger.info(this.LOG_TAG, `Espectador ${peer.id}: CPU justa, es baixa la resolució (graó ${peer.adaptStep})`);
+                this.applyBitrates();
+            }
+        } else if (reason === 'none') {
+            peer.badTicks = 0;
+            peer.goodTicks++;
+            if (peer.goodTicks >= ADAPT_GOOD_TICKS && peer.adaptStep > 0) {
+                peer.adaptStep--;
+                peer.goodTicks = 0;
+                BxLogger.info(this.LOG_TAG, `Espectador ${peer.id}: va bé, es puja la resolució (graó ${peer.adaptStep})`);
+                this.applyBitrates();
+            }
+        } else {
+            // "bandwidth": ja ho gestiona l'estimació de xarxa del navegador
+            peer.badTicks = 0;
+            peer.goodTicks = 0;
         }
     }
 
@@ -739,7 +873,7 @@ export class RelayHost {
         }
 
         const url = this.info.urls[0] ?? '';
-        const viewers = this.peers.size ? ` · ${t('relay-viewers', { count: this.peers.size })} · ${t('relay-diag-input', { count: this.activeRemotePads() })}` : '';
+        const viewers = this.viewers.size ? ` · ${t('relay-viewers', { count: this.viewers.size })} · ${t('relay-diag-input', { count: this.activeRemotePads() })}` : '';
         this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers}`;
         this.$pill.classList.remove('bx-gone');
 

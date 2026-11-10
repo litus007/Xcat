@@ -12,6 +12,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -36,6 +37,7 @@ class ViewerActivity : AppCompatActivity() {
     private lateinit var listScreen: ScrollView
     private lateinit var hostsBox: LinearLayout
     private lateinit var status: android.widget.TextView
+    private lateinit var padOnlyBox: CheckBox
     private var webView: WebView? = null
     @Volatile private var scanning = false
     private val wifiKeeper by lazy { WifiKeeper(this) }
@@ -65,6 +67,17 @@ class ViewerActivity : AppCompatActivity() {
         column.addView(UiKit.text(this, "📺 Partides a la xarxa", 22f, bold = true))
         status = UiKit.text(this, "", 14f).apply { alpha = 0.8f }
         column.addView(status)
+
+        // Mode «només mando»: el mòbil fa de mando virtual (o hi connectes un mando físic) sense rebre vídeo
+        padOnlyBox = CheckBox(this).apply {
+            text = "🎮 Només mando (sense vídeo)"
+            setTextColor(Color.WHITE)
+            isChecked = this@ViewerActivity.getSharedPreferences("xcat", MODE_PRIVATE).getBoolean("padonly", false)
+            setOnCheckedChangeListener { _, checked ->
+                this@ViewerActivity.getSharedPreferences("xcat", MODE_PRIVATE).edit().putBoolean("padonly", checked).apply()
+            }
+        }
+        column.addView(padOnlyBox)
 
         hostsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(hostsBox)
@@ -160,6 +173,7 @@ class ViewerActivity : AppCompatActivity() {
         val url = Uri.parse("https://appassets.androidplatform.net/assets/relay-viewer.html").buildUpon()
             .appendQueryParameter("host", "$ip:$port")
             .appendQueryParameter("auto", "1")
+            .appendQueryParameter("padonly", if (padOnlyBox.isChecked) "1" else "0")
             .appendQueryParameter("name", Build.MODEL ?: "Android")
             .build().toString()
 

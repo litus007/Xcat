@@ -460,6 +460,18 @@ export class GlobalSettingsStorage extends BaseSettingsStorage<GlobalPref> {
                 players: t('relay-mode-players'),
             },
         },
+        [GlobalPref.RELAY_MAX_HEIGHT]: {
+            requiredVariants: 'full',
+            label: t('relay-height'),
+            note: t('relay-height-note'),
+            default: '0',
+            options: {
+                '0': t('relay-height-original'),
+                '1080': '1080p',
+                '720': '720p',
+                '540': '540p',
+            },
+        },
         [GlobalPref.RELAY_BITRATE]: {
             requiredVariants: 'full',
             label: t('relay-bitrate'),

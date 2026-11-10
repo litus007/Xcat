@@ -17,7 +17,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (fn, ms = 2000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(10); } throw new Error('until: timeout'); };
 
 function buildEnv(relayPort, prefsOverride = {}) {
-    const prefs = { 'relay.enabled': true, 'relay.port': relayPort, 'relay.viewerMode': 'shared', 'relay.bitrate': 10,
+    const prefs = { 'relay.enabled': true, 'relay.port': relayPort, 'relay.viewerMode': 'shared', 'relay.bitrate': 10, 'relay.maxHeight': '0',
         'gamepadAdapter.enabled': false, 'gamepadAdapter.swapFace': false, 'gamepadAdapter.deadzone': 8, ...prefsOverride };
     const events = [];            // gamepadconnected / disconnected
     const handlers = {};
@@ -33,6 +33,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
         async setRemoteDescription(d) { this.calls.push(['remote', d]); this.signalingState = 'stable'; }
         async addIceCandidate(c) { this.calls.push(['ice', c]); }
         getSenders() { return [{ track: { kind: 'video' }, getParameters: () => ({}), setParameters: async p => { this.params = p; } }]; }
+        async getStats() { const m = new Map(); m.set('o', { type: 'outbound-rtp', kind: 'video', qualityLimitationReason: this.limit || 'none' }); return m; }
         close() { this.closed = true; }
         fire(n) { (this.listeners[n] || []).forEach(f => f({})); }
     }
@@ -62,7 +63,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
 
     const stubs = {
         '@/enums/pref-keys': { GlobalPref: new Proxy({}, { get: (_, k) => ({
-            RELAY_ENABLED: 'relay.enabled', RELAY_PORT: 'relay.port', RELAY_VIEWER_MODE: 'relay.viewerMode', RELAY_BITRATE: 'relay.bitrate',
+            RELAY_ENABLED: 'relay.enabled', RELAY_PORT: 'relay.port', RELAY_VIEWER_MODE: 'relay.viewerMode', RELAY_BITRATE: 'relay.bitrate', RELAY_MAX_HEIGHT: 'relay.maxHeight',
             GAMEPAD_ADAPTER_ENABLED: 'gamepadAdapter.enabled', GAMEPAD_ADAPTER_SWAP_FACE: 'gamepadAdapter.swapFace', GAMEPAD_ADAPTER_DEADZONE: 'gamepadAdapter.deadzone' }[k]) }),
             StorageKey: { GAMEPAD_PROFILES: 'p' }, StreamPref: { LOCAL_CO_OP_ENABLED: 'localCoOp.enabled' } },
         '@utils/bx-event-bus': { BxEventBus: { Stream: { on: (e, f) => { handlers[e] = f; } } } },
@@ -577,5 +578,86 @@ test('quan entra un espectador, l\'amfitrió sense mando físic demana el mando 
     env.adapter.removeRemote(1);
     assert.equal(changes, 2);
     assert.equal(env.adapter.hostNeedsPad(), false);
+    await relay.close();
+});
+
+test('espectador només-mando: no es crea cap connexió WebRTC, el mando virtual funciona i s\'oblida en marxar', async () => {
+    const relay = createRelay({ pin: '999000', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '999000', name: 'Mando', padOnly: true });
+    const joined = await v.json('joined');
+    await sleep(300);
+    assert.equal(env.pcs.length, 0, 'cap RTCPeerConnection per a un mando sense vídeo');
+
+    v.sendBinary(frame({ 0: 255 }));
+    await until(() => env.adapter.remotes.has(joined.id));
+
+    // "resync" d'un només-mando no crea res
+    v.sendJson({ type: 'signal', data: { type: 'resync' } });
+    await sleep(200);
+    assert.equal(env.pcs.length, 0);
+
+    // En marxar, el seu mando virtual desapareix
+    v.socket.destroy();
+    await until(() => !env.adapter.remotes.has(joined.id));
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('adaptació automàtica: si la codificació va limitada per CPU, es baixa la resolució d\'aquell espectador', async () => {
+    const relay = createRelay({ pin: '444555', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    env.prefs['relay.maxHeight'] = '720';   // amb un límit configurat l'adaptació està activa
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '444555' });
+    await v.json('joined'); await v.json('signal');
+    const pc = env.pcs[0];
+    pc.connectionState = 'connected';
+    pc.fire('connectionstatechange');
+    await until(() => pc.params);
+    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1, 'al principi, sense reducció extra');
+
+    pc.limit = 'cpu';
+    await until(() => pc.params.encodings[0].scaleResolutionDownBy > 1, 9000);
+    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1.5);
+    assert.equal(pc.params.degradationPreference, 'maintain-framerate');
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('per defecte els espectadors reben la mateixa resolució que l\'amfitrió: sense reduccions ni adaptació', async () => {
+    const relay = createRelay({ pin: '666777', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '666777' });
+    await v.json('joined'); await v.json('signal');
+    const pc = env.pcs[0];
+    pc.limit = 'cpu';                       // encara que la CPU vagi justa...
+    pc.connectionState = 'connected';
+    pc.fire('connectionstatechange');
+    await until(() => pc.params);
+    await sleep(6000);                      // ...passen més de dos mostrejos d'adaptació
+    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1, 'la resolució no es redueix mai');
+    assert.equal(pc.params.degradationPreference, 'maintain-resolution');
+    env.handlers['state.stopped']();
     await relay.close();
 });

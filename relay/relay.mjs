@@ -221,7 +221,7 @@ export function createRelay(options = {}) {
             pin,
             urls: urlsProvider(listenPort),
             maxViewers,
-            viewers: [...viewers.values()].filter(v => v.joined).map(v => ({ id: v.id, name: v.name, vsid: v.vsid })),
+            viewers: [...viewers.values()].filter(v => v.joined).map(v => ({ id: v.id, name: v.name, vsid: v.vsid, padOnly: !!v.padOnly })),
         };
     }
 
@@ -233,7 +233,7 @@ export function createRelay(options = {}) {
         client.sendText(hello());
         for (const v of viewers.values()) {
             if (v.joined) {
-                client.sendText({ type: 'viewer-joined', id: v.id, name: v.name, vsid: v.vsid });
+                client.sendText({ type: 'viewer-joined', id: v.id, name: v.name, vsid: v.vsid, padOnly: !!v.padOnly });
                 v.sendText({ type: 'host-online' });
             }
         }
@@ -331,12 +331,13 @@ export function createRelay(options = {}) {
         client.vsid = ++joinCounter;
         client.joined = true;
         client.name = String(msg.name ?? '').slice(0, 24);
+        client.padOnly = msg.padOnly === true;   // només mando: sense vídeo
         viewers.set(id, client);
         rememberDevice(client);
 
         log('Espectador', id, client.ip);
         client.sendText({ type: 'joined', id, hostOnline: !!host });
-        host?.sendText({ type: 'viewer-joined', id, name: client.name, vsid: client.vsid });
+        host?.sendText({ type: 'viewer-joined', id, name: client.name, vsid: client.vsid, padOnly: client.padOnly });
     }
 
     function removePending(client) {

@@ -30,6 +30,9 @@ Tots dos relés implementen exactament el mateix protocol, de manera que l'scrip
 Espectador → relé, 26 bytes: `[1][17 botons u8 (0–255)][4 eixos i16 BE (LX LY RX RY)]`.
 El relé el reenvia a l'amfitrió amb l'identificador de l'espectador al davant (27 bytes).
 
+## Mode «només mando» (`padOnly`)
+`join` accepta `padOnly: true`: l'espectador no vol vídeo, només fer de mando (mòbil com a mando virtual, o un mando físic connectat al mòbil). El relé guarda el flag i el reenvia a l'amfitrió a `viewer-joined` i a cada element de `hello.viewers`. L'amfitrió no crea cap connexió WebRTC per a aquest espectador (ni oferta, ni `resync`), però continua rebent els seus fotogrames d'entrada i li assigna el mando virtual igual que a un espectador normal. Només passen per la xarxa fotogrames de 26 bytes (uns 60 per segon): latència mínima i cap càrrega de codificació.
+
 ## Reconnexió sense permís
 Un dispositiu admès (amb PIN o amb aprovació) queda «recordat» 2 minuts, lligat al seu `deviceId` i a la seva IP, també després de desconnectar-se. Si torna a enviar `join {name, deviceId}` sense PIN durant aquest temps, el relé l'admet directament (sense `waiting` ni `join-request`), fins i tot si l'amfitrió no hi és en aquell moment (`joined {hostOnline:false}`). Un espectador expulsat (`kick`) s'oblida i torna a necessitar permís.
 

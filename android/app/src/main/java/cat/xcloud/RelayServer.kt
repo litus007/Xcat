@@ -66,6 +66,7 @@ class RelayServer(
     private inner class Client(val socket: Socket, val role: String) {
         @Volatile var id = 0
         @Volatile var vsid = 0
+        @Volatile var padOnly = false   // només mando: sense vídeo
         @Volatile var joined = false
         @Volatile var requesting = false
         @Volatile var name = ""
@@ -405,7 +406,7 @@ class RelayServer(
 
     // ---------------------------------------------------------------- Host
 
-    private fun viewerJson(v: Client) = JSONObject().put("id", v.id).put("name", v.name).put("vsid", v.vsid)
+    private fun viewerJson(v: Client) = JSONObject().put("id", v.id).put("name", v.name).put("vsid", v.vsid).put("padOnly", v.padOnly)
 
     private fun hello(): JSONObject {
         val list = JSONArray()
@@ -519,6 +520,7 @@ class RelayServer(
                 client.vsid = joinCounter.incrementAndGet()
                 client.joined = true
                 client.name = msg.optString("name", "").take(24)
+                client.padOnly = msg.optBoolean("padOnly", false)
                 viewers[id] = client
             }
         }

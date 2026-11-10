@@ -105,6 +105,8 @@ No cal cap programa: el relé va dins de l'app. A la pantalla d'inici tria *Juga
 
 ### Si no va
 - *L'amfitrió es desconnecta cada mig minut:* ja està corregit (el relé envia pings i l'amfitrió un batec). Si passa, mira que no tinguis una versió antiga del relé en marxa.
+- *Vull fer servir el mòbil només com a mando:* a la pantalla d'entrada de l'espectador (navegador o app) marca «🎮 Només mando (sense vídeo)». No rep vídeo: mostra el mando tàctil a pantalla completa (o fes servir un mando físic connectat al mòbil) i la partida es veu a la pantalla de l'amfitrió.
+- *El vídeo dels espectadors va a batzegades:* a Ajustos → Relé hi ha «Resolució màxima per espectador»: per defecte «Igual que l'amfitrió» (si l'amfitrió demana 1080p, tots els espectadors reben 1080p i mai es baixa). Amb un límit (720p, 540p…) el vídeo és més lleuger i l'script baixa la resolució sol quan la CPU del dispositiu que comparteix va justa.
 - *Es perd la imatge o la connexió:* l'espectador reintenta sol (la pantalla d'inici/PIN només torna a sortir si l'amfitrió el rebutja o l'expulsa). Si el vídeo s'atura, demana una connexió nova a l'amfitrió; un dispositiu que ja havia entrat torna a entrar sense demanar permís durant 2 minuts. A Android l'app manté la Wi-Fi en alt rendiment mentre és visible.
 - *Es veu però no se sent:* a l'espectador apareix un avís si l'àudio no arriba o arriba en silenci. Comprova que el joc té volum a l'amfitrió.
 - *No apareixen partides a l'app:* han d'estar a la mateixa Wi-Fi (sense «aïllament de clients») i el tallafoc ha de permetre UDP 8788; sempre pots escriure l'adreça.

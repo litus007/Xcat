@@ -19,7 +19,8 @@ button.ghost { background: rgba(40,40,40,.8); border: 1px solid #888; }
 #status { position: fixed; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: rgba(20,20,20,.85); border: 1px solid #777; font-size: 13px; z-index: 8; pointer-events: none; transition: opacity .4s; }
 #status.hide { opacity: 0; }
 video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-#bar { position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); display: flex; gap: 8px; z-index: 9; transition: opacity .3s; }
+/* Botons: a baix al centre i amagats; surten en tocar qualsevol lloc lliure de la pantalla i s'amaguen sols */
+#bar { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 9; transition: opacity .3s; }
 #bar.hide { opacity: 0; pointer-events: none; }
 #bar button { padding: 8px 12px; }
 #note { position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); font-size: 12px; opacity: .8; text-align: center; z-index: 8; pointer-events: none; }
@@ -37,6 +38,10 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 .b.sm { --s: calc(8 * var(--k)); font-size: calc(3.4 * var(--k)); }
 .stick { --s: calc(22 * var(--k)); width: var(--s); height: var(--s); border-radius: 50%; background: rgba(30,30,30,.4); border: 2px solid rgba(255,255,255,.6); }
 .stick i { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; border-radius: 50%; background: rgba(255,255,255,.7); pointer-events: none; }
+#padOnlyRow { display: flex; align-items: center; gap: 8px; font-size: 15px; opacity: .9; cursor: pointer; }
+#padOnlyRow input { width: 20px; height: 20px; }
+/* Mode «només mando»: sense vídeo, el mando ocupa la pantalla */
+#padLabel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); font: 600 calc(7 * var(--k)) "Segoe UI", Arial, sans-serif; opacity: .25; pointer-events: none; text-align: center; z-index: 1; }
 </style>
 </head>
 <body>
@@ -46,6 +51,7 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
   <div>Escriu el PIN que apareix a la pantalla de l'amfitrió…</div>
   <input id="pin" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="······" aria-label="PIN">
   <input id="name" class="name" maxlength="24" placeholder="El teu nom (opcional)" aria-label="Nom">
+  <label id="padOnlyRow"><input type="checkbox" id="padOnlyBox"> 🎮 Només mando (sense vídeo)</label>
   <button id="go">Connecta amb el PIN</button>
   <div>…o demana accés i l'amfitrió t'ho aprova</div>
   <button id="ask" class="ghost">Demana accés</button>
@@ -54,13 +60,14 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 
 <video id="v" autoplay playsinline class="hidden"></video>
 <div id="status" class="hide"></div>
-<div id="bar" class="hidden">
+<div id="bar" class="hidden hide">
   <button class="ghost hidden" id="unmute" title="Activa el so">🔊</button>
   <button class="ghost" id="bPad" title="Mostra/amaga el mando tàctil">🎮</button>
   <button class="ghost" id="bFs" title="Pantalla completa">⛶</button>
   <button class="ghost" id="bLeave" title="Surt">✖</button>
 </div>
 <div id="note" class="hidden"></div>
+<div id="padLabel" class="hidden">🎮 Mode mando</div>
 <div id="pad" class="hidden"></div>
 
 <script>
@@ -69,6 +76,9 @@ const $ = id => document.getElementById(id);
 const FRAME = 26;   // [1][17 botons u8][4 eixos i16 BE]
 let ws = null, pc = null, myId = 0, joined = false, pin = '', name = '', retry = 0, stopped = false, mode = 'pin', currentSid = '';
 let reconnectTimer = 0, sigQueue = Promise.resolve(), hostOnline = true, joinedAt = 0, lastResync = 0;
+// Mode «només mando»: es fa servir el dispositiu com a mando virtual, sense rebre vídeo (poca latència i gairebé cap càrrega)
+let padOnly = false;
+try { const q = new URLSearchParams(location.search).get('padonly'); padOnly = q !== null ? q === '1' : localStorage.getItem('xcc.padonly') === '1'; } catch (_) {}
 const params = new URLSearchParams(location.search);
 const target = params.get('host') || location.host;            // l'app d'Android carrega aquesta pàgina des d'un origen intern
 const deviceId = (() => { try { let d = localStorage.getItem('xcc.device'); if (!d) { d = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now(); localStorage.setItem('xcc.device', d); } return d; } catch (_) { return ''; } })();
@@ -84,14 +94,31 @@ function setStatus(text, sticky) {
 }
 function showJoin(msg) {
   $('join').classList.remove('hidden');
-  $('v').classList.add('hidden'); $('bar').classList.add('hidden'); $('pad').classList.add('hidden'); $('note').classList.add('hidden');
+  $('v').classList.add('hidden'); $('bar').classList.add('hidden'); $('pad').classList.add('hidden'); $('note').classList.add('hidden'); $('padLabel').classList.add('hidden');
+  $('padOnlyBox').checked = padOnly;
   $('err').textContent = msg || '';
 }
 function showViewer() {
   $('join').classList.add('hidden');
-  $('v').classList.remove('hidden'); $('bar').classList.remove('hidden');
+  $('bar').classList.remove('hidden');
+  showBar();
+  if (padOnly) {
+    // Sense vídeo: el mando tàctil sempre visible, i la pantalla desperta
+    touchPadOn = true;
+    $('pad').classList.remove('hidden'); $('padLabel').classList.remove('hidden');
+    $('bPad').classList.add('hidden'); $('bFs').classList.add('hidden');
+    keepAwake();
+    return;
+  }
+  $('v').classList.remove('hidden');
   if (touchPadOn) $('pad').classList.remove('hidden');
 }
+
+let wakeLock = null;
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && padOnly && joined) keepAwake(); });
 
 // ------------------------------------------------------------ Senyalització
 function connect() {
@@ -103,7 +130,7 @@ function connect() {
   const sock = new WebSocket((secure ? 'wss://' : 'ws://') + target + '/ws?role=viewer');
   ws = sock;
   sock.binaryType = 'arraybuffer';
-  sock.onopen = () => sock.send(JSON.stringify(mode === 'pin' ? { type: 'join', pin, name, deviceId } : { type: 'join', name, deviceId }));
+  sock.onopen = () => sock.send(JSON.stringify({ type: 'join', ...(mode === 'pin' ? { pin } : {}), name, deviceId, ...(padOnly ? { padOnly: true } : {}) }));
   sock.onmessage = e => { if (ws === sock && typeof e.data === 'string') { try { onMessage(JSON.parse(e.data)); } catch (err) { console.warn('missatge', err); } } };
   sock.onclose = () => {
     if (ws !== sock) return;
@@ -132,7 +159,8 @@ function onMessage(m) {
     case 'joined':
       joined = true; myId = m.id; retry = 0; hostOnline = !!m.hostOnline; joinedAt = Date.now();
       showViewer();
-      if (!pc) setStatus(m.hostOnline ? 'Connectat · esperant el vídeo…' : 'Connectat · esperant que l\'amfitrió iniciï la partida…', true);
+      if (padOnly) setStatus(m.hostOnline ? 'Connectat com a mando' : 'Connectat · esperant que l\'amfitrió iniciï la partida…');
+      else if (!pc) setStatus(m.hostOnline ? 'Connectat · esperant el vídeo…' : 'Connectat · esperant que l\'amfitrió iniciï la partida…', true);
       else setStatus('Reconnectat');
       checkGamepadSupport();
       break;
@@ -182,6 +210,7 @@ function createPeer() {
     const v = $('v');
     if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
     try { e.receiver.jitterBufferTarget = 0; } catch (_) {}
+    try { e.receiver.playoutDelayHint = 0; } catch (_) {}   // mínima latència de reproducció
     startPlayback();
   };
   pc.onconnectionstatechange = () => {
@@ -209,7 +238,7 @@ setInterval(async () => {
 // Vigilant de la connexió de vídeo: si cau, s'encalla o mai no arriba l'oferta, demana una connexió nova a l'amfitrió
 let lastVideoBytes = -1, stallTicks = 0, badSince = 0;
 setInterval(async () => {
-  if (!joined) return;
+  if (!joined || padOnly) return;
   const now = Date.now();
   if (!pc) {
     if (hostOnline && now - joinedAt > 8000) requestResync('sense-oferta');
@@ -244,12 +273,29 @@ function startPlayback() {
   v.play().then(() => { setStatus('▶ Connectat'); $('unmute').classList.toggle('hidden', !v.muted); })
     .catch(() => {
       v.muted = true;
-      v.play().then(() => { setStatus('▶ Connectat · toca 🔊 per activar el so', true); $('unmute').classList.remove('hidden'); })
+      v.play().then(() => { setStatus('▶ Connectat · toca 🔊 per activar el so', true); $('unmute').classList.remove('hidden'); showBar(); })
         .catch(() => setStatus('Toca la pantalla per iniciar el vídeo', true));
     });
 }
 $('unmute').onclick = () => { const v = $('v'); v.muted = false; v.play().catch(() => {}); $('unmute').classList.add('hidden'); setStatus('🔊 So activat'); };
-$('v').addEventListener('click', () => { const v = $('v'); if (v.paused) startPlayback(); $('bar').classList.toggle('hide'); });
+$('v').addEventListener('click', () => { const v = $('v'); if (v.paused) startPlayback(); });
+
+// Botons (mando, pantalla completa, sortir): amagats per defecte; apareixen en tocar un lloc lliure i s'amaguen als pocs segons.
+// Tocar els botons del mando tàctil (s'hi juga) no els fa aparèixer.
+let barTimer = 0;
+function showBar() {
+  const bar = $('bar');
+  bar.classList.remove('hide');
+  clearTimeout(barTimer);
+  barTimer = setTimeout(() => bar.classList.add('hide'), 3500);
+}
+document.addEventListener('pointerdown', e => {
+  if (!joined && !myId) return;
+  if (e.target.closest && e.target.closest('#pad > *')) return;
+  showBar();
+}, true);
+// A l'app d'Android la pantalla ja es força en horitzontal i completa: el botó de pantalla completa sobra
+if (params.get('host')) $('bFs').classList.add('hidden');
 
 // ------------------------------------------------------------ Entrada: mando físic, tàctil i teclat
 const touch = { b: new Array(17).fill(0), a: [0, 0, 0, 0] };
@@ -354,17 +400,20 @@ addEventListener('keyup', e => { if (e.code in KEYMAP) keys.b[KEYMAP[e.code]] = 
 
 // ------------------------------------------------------------ Botons
 $('go').onclick = () => {
-  pin = $('pin').value.trim(); name = $('name').value.trim(); mode = 'pin';
+  pin = $('pin').value.trim(); name = $('name').value.trim(); mode = 'pin'; setPadOnly($('padOnlyBox').checked);
   if (!/^\d{4,8}$/.test(pin)) { $('err').textContent = 'El PIN són 4 a 8 xifres'; return; }
   $('err').textContent = ''; connect();
   $('v').play().catch(() => {});   // el clic activa la reproducció amb so
 };
 $('ask').onclick = () => {
-  name = $('name').value.trim() || defaultName(); mode = 'request';
+  name = $('name').value.trim() || defaultName(); mode = 'request'; setPadOnly($('padOnlyBox').checked);
   $('err').textContent = 'Esperant que l\'amfitrió t\'accepti…'; connect();
   $('v').play().catch(() => {});
 };
+function setPadOnly(on) { padOnly = !!on; try { localStorage.setItem('xcc.padonly', on ? '1' : '0'); } catch (_) {} }
 function defaultName() { return params.get('name') || (navigator.userAgentData?.platform || 'Dispositiu'); }
+
+$('padOnlyBox').checked = padOnly;
 
 // Mode automàtic (l'app d'Android): demana accés directament
 if (params.get('auto') === '1') { name = defaultName(); mode = 'request'; $('err').textContent = 'Connectant…'; connect(); }

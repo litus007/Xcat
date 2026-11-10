@@ -3,7 +3,6 @@ import { BxEventBus } from "@utils/bx-event-bus";
 import { CE } from "@utils/html";
 import { getGlobalPref } from "@utils/pref-utils";
 import { GamepadAdapter, XAxis, XKey } from "@modules/gamepad-adapter";
-import { STATES } from "@utils/global";
 
 type ButtonDef = { key: XKey; label: string; cls: string };
 
@@ -47,7 +46,19 @@ export class VirtualPad {
 
     /** Es mostra si l'usuari l'ha activat, o si un espectador deixa l'amfitrió (mòbil/tauleta) sense comandament tàctil. */
     private shouldShow(): boolean {
-        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED) || (!!STATES.userAgent.capabilities.touch && this.adapter.hostNeedsPad());
+        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED) || (VirtualPad.isTouchOnlyDevice() && this.adapter.hostNeedsPad());
+    }
+
+    /**
+     * Dispositiu on tocar la pantalla és l'única entrada (mòbil, tauleta). Un PC amb pantalla tàctil però amb
+     * ratolí o teclat NO compta: allà xCloud no té comandament tàctil i el mando digital només molestaria.
+     */
+    private static isTouchOnlyDevice(): boolean {
+        try {
+            return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
+        } catch (e) {
+            return false;
+        }
     }
 
     private onRemotesChanged() {
