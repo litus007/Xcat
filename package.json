@@ -24,5 +24,8 @@
   "scripts": {
     "relay": "bun relay/relay.mjs",
     "test:relay": "node --test --test-force-exit relay/test/relay.test.mjs relay/test/integration.test.mjs"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
   }
 }

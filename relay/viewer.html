@@ -27,8 +27,10 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 .hidden { display: none !important; }
 
 /* Mando tàctil: la unitat --k és 1vmin en horitzontal; en vertical es redueix perquè els dos pals i els botons no se solapin */
-:root { --k: 1vmin; }
-@media (orientation: portrait) { :root { --k: 0.62vmin; } }
+:root { --k0: 1vmin; --k: var(--k0); }
+@media (orientation: portrait) { :root { --k0: 0.62vmin; } }
+/* La mida i l'opacitat del mando són ajustables (⚙) */
+#pad { --k: calc(var(--k0) * var(--ps, 1)); opacity: var(--po, 1); }
 /* Mando tàctil */
 #pad { position: fixed; inset: 0; z-index: 7; pointer-events: none; opacity: .7; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #pad > * { position: absolute; pointer-events: auto; touch-action: none; }
@@ -38,6 +40,19 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 .b.sm { --s: calc(8 * var(--k)); font-size: calc(3.4 * var(--k)); }
 .stick { --s: calc(22 * var(--k)); width: var(--s); height: var(--s); border-radius: 50%; background: rgba(30,30,30,.4); border: 2px solid rgba(255,255,255,.6); }
 .stick i { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; border-radius: 50%; background: rgba(255,255,255,.7); pointer-events: none; }
+#cfg { position: fixed; inset: 0; z-index: 20; background: #000d; overflow-y: auto; padding: calc(12px + env(safe-area-inset-top)) 14px 40px; }
+#cfg .card { max-width: 560px; margin: 0 auto; }
+#cfg h2 { font-size: 18px; margin: 18px 0 6px; }
+#cfg .row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid #fff2; }
+#cfg .row .help { grid-column: 1 / -1; font-size: 13px; opacity: .7; line-height: 1.35; }
+#cfg input[type=checkbox] { width: 22px; height: 22px; }
+#cfg input[type=range] { width: 150px; }
+#cfg select { padding: 6px; background: #222; color: #fff; border: 1px solid #fff4; border-radius: 6px; }
+#cfg .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+#cfg .chips label { display: flex; align-items: center; gap: 4px; font-size: 14px; }
+#cfg details { margin: 10px 0; font-size: 14px; line-height: 1.45; opacity: .9; }
+#cfg summary { cursor: pointer; font-weight: 600; }
+#hud { position: fixed; left: calc(8px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top)); z-index: 8; font: 12px/1.35 ui-monospace, Consolas, monospace; background: #000a; color: #9f9; padding: 4px 8px; border-radius: 6px; pointer-events: none; white-space: pre; }
 #padOnlyRow { display: flex; align-items: center; gap: 8px; font-size: 15px; opacity: .9; cursor: pointer; }
 #padOnlyRow input { width: 20px; height: 20px; }
 /* Mode «només mando»: sense vídeo, el mando ocupa la pantalla */
@@ -62,12 +77,16 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 <div id="status" class="hide"></div>
 <div id="bar" class="hidden hide">
   <button class="ghost hidden" id="unmute" title="Activa el so">🔊</button>
+  <button class="ghost" id="bCfg" title="Ajustos del mando, moviment i guia">⚙</button>
+  <button class="ghost" id="bHud" title="Mostra la latència">⏱</button>
   <button class="ghost" id="bPad" title="Mostra/amaga el mando tàctil">🎮</button>
   <button class="ghost" id="bFs" title="Pantalla completa">⛶</button>
   <button class="ghost" id="bLeave" title="Surt">✖</button>
 </div>
 <div id="note" class="hidden"></div>
 <div id="padLabel" class="hidden">🎮 Mode mando</div>
+<div id="hud" class="hidden"></div>
+<div id="cfg" class="hidden"><div class="card"></div></div>
 <div id="pad" class="hidden"></div>
 
 <script>
@@ -166,6 +185,11 @@ function onMessage(m) {
       break;
     case 'waiting': setStatus('⏳ Esperant que l\'amfitrió t\'accepti… (mira la pantalla de la partida)', true); break;
     case 'signal': onSignal(m.data); break;
+    case 'rumble': playRumble(m); break;   // vibració del joc
+    case 'echo': { const r = performance.now() - m.t; rtt = rtt ? rtt * 0.7 + r * 0.3 : r; break; }   // ping de latència
+    case 'info':   // l'amfitrió diu quin joc és: es carreguen els ajustos d'aquell joc
+      if ((m.title || '') !== gameTitle) { gameTitle = m.title || ''; loadCfg(); applyCfg(); }
+      break;
     // La connexió de vídeo és directa: si només cau el relé no es toca, per no perdre la imatge
     case 'host-offline': hostOnline = false; setStatus('Reconnectant amb l\'amfitrió…', true); break;
     case 'host-online': hostOnline = true; joinedAt = Date.now(); setStatus('L\'amfitrió és de nou en línia…'); break;
@@ -209,15 +233,23 @@ function createPeer() {
   pc.ontrack = e => {
     const v = $('v');
     if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
-    try { e.receiver.jitterBufferTarget = 0; } catch (_) {}
+    try { e.receiver.jitterBufferTarget = bufTarget; } catch (_) {}
     try { e.receiver.playoutDelayHint = 0; } catch (_) {}   // mínima latència de reproducció
     startPlayback();
+  };
+  // Canal de dades d'entrada que crea l'amfitrió: hi enviem les ordres del mando amb poca latència
+  pc.ondatachannel = e => {
+    if (e.channel.label !== 'xcat-input') return;
+    const ch = e.channel; ch.binaryType = 'arraybuffer';
+    ch.onopen = () => { inputDc = ch; };
+    ch.onclose = () => { if (inputDc === ch) inputDc = null; };
+    if (ch.readyState === 'open') inputDc = ch;
   };
   pc.onconnectionstatechange = () => {
     if (pc?.connectionState === 'failed') setStatus('No es pot rebre el vídeo (xarxa o tallafoc)', true);
   };
 }
-function closePeer(keepVideo) { try { pc?.close(); } catch (_) {} pc = null; currentSid = ''; if (!keepVideo) $('v').srcObject = null; audioChecks = 0; lastVideoBytes = -1; stallTicks = 0; badSince = 0; }
+function closePeer(keepVideo) { try { pc?.close(); } catch (_) {} pc = null; inputDc = null; prevStats = null; currentSid = ''; if (!keepVideo) $('v').srcObject = null; audioChecks = 0; lastVideoBytes = -1; stallTicks = 0; badSince = 0; }
 
 // Diagnòstic de l'àudio: avisa si arriba el vídeo però no el so
 let audioChecks = 0;
@@ -316,24 +348,35 @@ function readPhysical() {
 }
 
 function buildFrame() {
-  const p = readPhysical();
+  const p = readPhysical(), mv = motionAxes(p);
   const f = new Uint8Array(FRAME), dv = new DataView(f.buffer);
   f[0] = 1;
   for (let i = 0; i < 17; i++) f[1 + i] = Math.round(Math.max(p.b[i], touch.b[i], keys.b[i]) * 255);
   for (let i = 0; i < 4; i++) {
-    let v = [p.a[i], touch.a[i], keys.a[i]].reduce((m, x) => Math.abs(x) > Math.abs(m) ? x : m, 0);
+    let v = [p.a[i], touch.a[i], keys.a[i], mv[i]].reduce((m, x) => Math.abs(x) > Math.abs(m) ? x : m, 0);
     if (Math.abs(v) < 0.05) v = 0;
     dv.setInt16(18 + i * 2, Math.round(Math.max(-1, Math.min(1, v)) * 32767));
   }
   return f;
 }
 
+// Les ordres del mando surten pel canal de dades WebRTC (sense reintents: poca latència) si està obert; si no, pel relé.
+// Pel relé sempre va un «batec» cada segon perquè l'amfitrió sàpiga que seguim aquí.
+let inputDc = null, lastWs = 0;
 setInterval(() => {
-  if (!joined || ws?.readyState !== 1) return;
+  if (!joined) return;
+  const dcOpen = inputDc && inputDc.readyState === 'open', wsOpen = ws?.readyState === 1;
+  if (!dcOpen && !wsOpen) return;
   const f = buildFrame(), now = performance.now();
   let changed = false;
   for (let i = 0; i < FRAME; i++) if (f[i] !== last[i]) { changed = true; break; }
-  if (changed || now - lastSent > 250) { ws.send(f); last = f; lastSent = now; }   // canvi o "batec" cada 250 ms
+  if (changed || now - lastSent > 250) {   // canvi o "batec" cada 250 ms
+    if (dcOpen) {
+      try { inputDc.send(f); } catch (_) { inputDc = null; wsOpen && ws.send(f); }
+      if (wsOpen && now - lastWs > 1000) { ws.send(f); lastWs = now; }
+    } else { ws.send(f); lastWs = now; }
+    last = f; lastSent = now;
+  }
 }, 8);
 
 function checkGamepadSupport() {
@@ -354,28 +397,50 @@ keys.held = {};
 addEventListener('keydown', e => { if (!joined) return; if (e.code in KEYMAP) keys.b[KEYMAP[e.code]] = 1; if (e.code.startsWith('Arrow')) { keys.held[e.code] = 1; keyAxes(); e.preventDefault(); } });
 addEventListener('keyup', e => { if (e.code in KEYMAP) keys.b[KEYMAP[e.code]] = 0; if (e.code.startsWith('Arrow')) { keys.held[e.code] = 0; keyAxes(); } });
 
-// Mando tàctil
-(function buildPad() {
-  const pad = $('pad');
-  const place = (cls, text, css, index, extra) => {
+// ------------------------------------------------------------ Ajustos (mando, moviment, vibració, latència)
+// Tot es desa al dispositiu (localStorage). Si l'amfitrió diu quin joc és, es poden desar ajustos només per a aquell joc.
+const CFG_DEFAULTS = {
+  vibrate: true,
+  gyro: false, gyroAim: false, gyroSens: 1, invX: false, invY: false,
+  tilt: false, tiltRange: 35, invTilt: false,
+  preset: 'standard', scale: 1, opacity: 1, mirror: false, latch: {},
+  hud: false, autoBuffer: true,
+};
+let gameTitle = '', perGame = false, cfg = { ...CFG_DEFAULTS };
+const loadJson = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; } };
+const saveJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+const titleKey = () => gameTitle ? 'xcc.cfg:' + gameTitle : '';
+function loadCfg() {
+  const g = titleKey() ? loadJson(titleKey()) : null;
+  perGame = !!g;
+  cfg = { ...CFG_DEFAULTS, ...(loadJson('xcc.cfg') || {}), ...(g || {}) };
+  cfg.latch = { ...(cfg.latch || {}) };
+}
+function saveCfg() { saveJson(perGame && titleKey() ? titleKey() : 'xcc.cfg', cfg); }
+const clamp1 = v => Math.max(-1, Math.min(1, v));
+
+// ------------------------------------------------------------ Mando tàctil (tres disposicions)
+function buildPad() {
+  const pad = $('pad'); pad.textContent = '';
+  touch.b.fill(0); touch.a.fill(0);
+  const u = n => `calc(${n} * var(--k))`;
+  const flip = css => { if (!cfg.mirror) return css; const o = {}; for (const [k, v] of Object.entries(css)) o[k === 'left' ? 'right' : k === 'right' ? 'left' : k] = v; return o; };
+  const place = (cls, text, css, index, centered) => {
     const el = document.createElement('div');
-    el.className = 'b ' + cls; el.textContent = text; Object.assign(el.style, css);
-    el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); touch.b[index] = 1; el.classList.add('on'); navigator.vibrate?.(8); });
-    const up = () => { touch.b[index] = 0; el.classList.remove('on'); };
+    el.className = 'b ' + cls; el.textContent = text; Object.assign(el.style, centered ? css : flip(css));
+    const latched = !!cfg.latch[index];   // «es queda premut»: un toc el prem, el següent l'allibera
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      if (latched) { touch.b[index] = touch.b[index] ? 0 : 1; el.classList.toggle('on', !!touch.b[index]); }
+      else { touch.b[index] = 1; el.classList.add('on'); }
+      navigator.vibrate?.(8);
+    });
+    const up = () => { if (latched) return; touch.b[index] = 0; el.classList.remove('on'); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     pad.appendChild(el);
   };
-  const u = n => `calc(${n} * var(--k))`;
-  place('', 'A', { right: u(14), bottom: u(4) }, 0); place('', 'B', { right: u(4), bottom: u(14) }, 1);
-  place('', 'X', { right: u(24), bottom: u(14) }, 2); place('', 'Y', { right: u(14), bottom: u(24) }, 3);
-  place('r', 'LT', { left: u(3), top: u(3) }, 6); place('r', 'LB', { left: u(19), top: u(3) }, 4);
-  place('r', 'RT', { right: u(3), top: u(3) }, 7); place('r', 'RB', { right: u(19), top: u(3) }, 5);
-  place('sm', '⧉', { left: 'calc(50% - calc(13 * var(--k)))', top: u(3) }, 8); place('sm', '⌂', { left: 'calc(50% - calc(4 * var(--k)))', top: u(3) }, 16); place('sm', '☰', { left: 'calc(50% + calc(5 * var(--k)))', top: u(3) }, 9);
-  place('', '▲', { left: u(15), bottom: u(25) }, 12); place('', '▼', { left: u(15), bottom: u(3) }, 13);
-  place('', '◀', { left: u(4), bottom: u(14) }, 14); place('', '▶', { left: u(26), bottom: u(14) }, 15);
-
   const stick = (css, ax, clickIdx) => {
-    const el = document.createElement('div'); el.className = 'stick'; Object.assign(el.style, css);
+    const el = document.createElement('div'); el.className = 'stick'; Object.assign(el.style, flip(css));
     const thumb = document.createElement('i'); el.appendChild(thumb);
     let id = -1, tap = 0;
     const move = e => {
@@ -394,9 +459,202 @@ addEventListener('keyup', e => { if (e.code in KEYMAP) keys.b[KEYMAP[e.code]] = 
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     pad.appendChild(el);
   };
-  stick({ left: u(40), bottom: u(4) }, 0, 10);
-  stick({ right: u(40), bottom: u(4) }, 2, 11);
-})();
+  const menu = () => {
+    place('sm', '⧉', { left: 'calc(50% - calc(13 * var(--k)))', top: u(3) }, 8, true);
+    place('sm', '⌂', { left: 'calc(50% - calc(4 * var(--k)))', top: u(3) }, 16, true);
+    place('sm', '☰', { left: 'calc(50% + calc(5 * var(--k)))', top: u(3) }, 9, true);
+  };
+  const face = (r, b) => {   // A B X Y en rombe, amb la cantonada inferior dreta a (r, b)
+    place('', 'A', { right: u(r + 10), bottom: u(b) }, 0); place('', 'B', { right: u(r), bottom: u(b + 10) }, 1);
+    place('', 'X', { right: u(r + 20), bottom: u(b + 10) }, 2); place('', 'Y', { right: u(r + 10), bottom: u(b + 20) }, 3);
+  };
+  const dpad = (l, b) => {
+    place('', '▲', { left: u(l + 11), bottom: u(b + 21) }, 12); place('', '▼', { left: u(l + 11), bottom: u(b - 1) }, 13);
+    place('', '◀', { left: u(l), bottom: u(b + 10) }, 14); place('', '▶', { left: u(l + 22), bottom: u(b + 10) }, 15);
+  };
+
+  if (cfg.preset === 'oneHand') {
+    // Una mà: tot a un costat (el dret; «mirall» el passa a l'esquerre). Per apuntar, activa el giroscopi.
+    face(4, 4); stick({ right: u(36), bottom: u(4) }, 0, 10);
+    place('r', 'RT', { right: u(3), top: u(3) }, 7); place('r', 'RB', { right: u(19), top: u(3) }, 5);
+    place('r', 'LB', { right: u(35), top: u(3) }, 4); place('r', 'LT', { right: u(51), top: u(3) }, 6);
+    dpad(66, 4); menu();
+  } else if (cfg.preset === 'racing') {
+    // Cursa: pedals grans (LT frena, RT accelera), canvis amb LB/RB; per al volant, activa «Volant» (inclinació)
+    place('r big', 'LT', { left: u(3), bottom: u(3) }, 6); place('r big', 'RT', { right: u(3), bottom: u(3) }, 7);
+    place('r', 'LB', { left: u(3), top: u(3) }, 4); place('r', 'RB', { right: u(3), top: u(3) }, 5);
+    face(26, 4); stick({ left: u(26), bottom: u(4) }, 0, 10); menu();
+  } else {
+    face(4, 4);
+    place('r', 'LT', { left: u(3), top: u(3) }, 6); place('r', 'LB', { left: u(19), top: u(3) }, 4);
+    place('r', 'RT', { right: u(3), top: u(3) }, 7); place('r', 'RB', { right: u(19), top: u(3) }, 5);
+    menu(); dpad(4, 3);
+    stick({ left: u(40), bottom: u(4) }, 0, 10); stick({ right: u(40), bottom: u(4) }, 2, 11);
+  }
+}
+
+// ------------------------------------------------------------ Moviment: giroscopi (palanca dreta) i volant (palanca esquerra X)
+const motion = { yaw: 0, pitch: 0, rawSteer: 0, zero: 0, listening: false };
+function onDeviceMotion(e) {
+  const raw = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation ?? 90);
+  const ang = ((raw % 360) + 360) % 360, rr = e.rotationRate, ag = e.accelerationIncludingGravity;
+  if (rr) {
+    const b = rr.beta || 0, g = rr.gamma || 0;
+    // Gir (esquerra/dreta) i capcineig (amunt/avall) segons com es subjecta el mòbil
+    if (ang === 90) { motion.yaw = b; motion.pitch = g; } else if (ang === 270) { motion.yaw = -b; motion.pitch = -g; }
+    else if (ang === 180) { motion.yaw = -g; motion.pitch = -b; } else { motion.yaw = g; motion.pitch = b; }
+  }
+  if (ag && ag.x != null && ag.y != null) {
+    const t = ang * Math.PI / 180, sx = ag.x * Math.cos(t) - ag.y * Math.sin(t), sy = ag.x * Math.sin(t) + ag.y * Math.cos(t);
+    motion.rawSteer = Math.atan2(-sx, sy) * 180 / Math.PI;   // graus d'inclinació com un volant
+  }
+}
+function startMotion() {
+  const want = cfg.gyro || cfg.tilt;
+  if (want && !motion.listening) { addEventListener('devicemotion', onDeviceMotion); motion.listening = true; }
+  else if (!want && motion.listening) { removeEventListener('devicemotion', onDeviceMotion); motion.listening = false; motion.yaw = motion.pitch = 0; }
+}
+function askMotionPermission() {   // iOS exigeix un permís explícit (a Android no cal)
+  try { if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) DeviceMotionEvent.requestPermission().catch(() => {}); } catch (_) {}
+}
+function motionAxes(p) {
+  const out = [0, 0, 0, 0];
+  if (cfg.gyro && (!cfg.gyroAim || touch.b[6] || p.b[6] > 0.3)) {
+    const k = cfg.gyroSens / 110;   // 110 °/s = palanca a fons amb sensibilitat 1
+    out[2] = clamp1(motion.yaw * k * (cfg.invX ? -1 : 1)); out[3] = clamp1(motion.pitch * k * (cfg.invY ? -1 : 1));
+  }
+  if (cfg.tilt) {
+    let d = motion.rawSteer - motion.zero; if (d > 180) d -= 360; if (d < -180) d += 360;
+    out[0] = clamp1(d / cfg.tiltRange * (cfg.invTilt ? -1 : 1));
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ Vibració que arriba del joc
+function playRumble(m) {
+  if (!cfg.vibrate) return;
+  const mag = Math.max(m.l, m.r, m.lt, m.rt) / 100;
+  if (!mag) { navigator.vibrate?.(0); try { for (const gp of navigator.getGamepads?.() || []) gp?.vibrationActuator?.reset?.(); } catch (_) {} return; }
+  const ms = Math.max(30, Math.min(m.ms || 100, 1000));
+  let done = false;
+  try {   // mando físic connectat al dispositiu: vibra amb els seus motors
+    for (const gp of navigator.getGamepads?.() || []) {
+      const a = gp && gp.connected && gp.vibrationActuator;
+      if (a && a.playEffect) { a.playEffect('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: m.r / 100, strongMagnitude: m.l / 100 }).catch(() => {}); done = true; }
+    }
+  } catch (_) {}
+  if (!done && navigator.vibrate) {   // el mòbil només vibra tot/res: la intensitat s'aproxima amb polsos curts
+    const on = Math.max(4, Math.round(20 * mag)), reps = Math.min(30, Math.ceil(ms / 20)), pattern = [];
+    for (let i = 0; i < reps; i++) pattern.push(on, 20 - on);
+    navigator.vibrate(pattern);
+  }
+}
+
+// ------------------------------------------------------------ Latència: entrada (ping fins a l'amfitrió) i vídeo (estimada)
+let rtt = 0, vstats = null, prevStats = null, bufTarget = 0, stableTicks = 0;
+setInterval(() => { if (joined && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'echo', t: Math.round(performance.now()) })); }, 1000);
+function applyBuffer() { for (const r of pc?.getReceivers?.() || []) if (r.track?.kind === 'video') { try { r.jitterBufferTarget = bufTarget; } catch (_) {} } }
+function autoBuffer(bad) {   // si es veuen talls, el buffer del vídeo creix; si va net una estona, torna a baixar
+  if (!cfg.autoBuffer) return;
+  if (bad > 0) { stableTicks = 0; bufTarget = Math.min(150, bufTarget + 20); applyBuffer(); }
+  else if (++stableTicks >= 20 && bufTarget > 0) { stableTicks = 0; bufTarget = Math.max(0, bufTarget - 10); applyBuffer(); }
+}
+setInterval(async () => {
+  if (!pc || padOnly || !joined || document.hidden) return;
+  let st;
+  try { st = await pc.getStats(); } catch (_) { return; }
+  let ib = null, pair = 0;
+  st.forEach(r => {
+    if (r.type === 'inbound-rtp' && r.kind === 'video') ib = r;
+    if (r.type === 'candidate-pair' && (r.nominated || r.state === 'succeeded') && r.currentRoundTripTime) pair = r.currentRoundTripTime;
+  });
+  if (!ib) return;
+  const cur = { jbd: ib.jitterBufferDelay || 0, jbe: ib.jitterBufferEmittedCount || 0, dt: ib.totalDecodeTime || 0, fd: ib.framesDecoded || 0, drop: ib.framesDropped || 0, freeze: ib.freezeCount || 0 };
+  if (prevStats) {
+    const dj = cur.jbe - prevStats.jbe, df = cur.fd - prevStats.fd;
+    const jb = dj > 0 ? (cur.jbd - prevStats.jbd) / dj * 1000 : 0, dec = df > 0 ? (cur.dt - prevStats.dt) / df * 1000 : 0, net = pair * 500;
+    vstats = { jb, dec, net, total: jb + dec + net, fps: ib.framesPerSecond || 0 };
+    autoBuffer((cur.drop - prevStats.drop) + (cur.freeze - prevStats.freeze));
+  }
+  prevStats = cur;
+}, 1000);
+function renderHud() {
+  const hud = $('hud'); hud.classList.toggle('hidden', !cfg.hud || !joined);
+  if (!cfg.hud || !joined) return;
+  let t = `Entrada  ${rtt ? Math.round(rtt) + ' ms (anada i tornada)' : '…'}`;
+  if (!padOnly) t += vstats ? `\nVídeo    ≈ ${Math.round(vstats.total)} ms (xarxa ${Math.round(vstats.net)} + buffer ${Math.round(vstats.jb)} + descod. ${Math.round(vstats.dec)})\nImatge   ${Math.round(vstats.fps)} fps · buffer ${bufTarget} ms${cfg.autoBuffer ? ' (auto)' : ''}` : '\nVídeo    …';
+  hud.textContent = t;
+}
+setInterval(renderHud, 500);
+
+// ------------------------------------------------------------ Pantalla d'ajustos (amb la guia integrada)
+function applyCfg() {
+  const pad = $('pad'); pad.style.setProperty('--ps', cfg.scale); pad.style.setProperty('--po', cfg.opacity);
+  buildPad(); startMotion(); renderHud();
+}
+function renderCfg() {
+  const card = $('cfg').firstElementChild; card.textContent = '';
+  const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+  const section = t => card.appendChild(el('h2', '', t));
+  const row = (label, help, control) => { const r = el('div', 'row'); r.append(el('span', '', label), control); if (help) r.appendChild(el('div', 'help', help)); card.appendChild(r); };
+  const set = (k, v, after) => { cfg[k] = v; saveCfg(); after && after(); };
+  const check = (k, after) => { const i = el('input'); i.type = 'checkbox'; i.checked = !!cfg[k]; i.onchange = () => set(k, i.checked, after); return i; };
+  const range = (k, min, max, step, after) => { const i = el('input'); i.type = 'range'; i.min = min; i.max = max; i.step = step; i.value = cfg[k]; i.oninput = () => set(k, +i.value, after); return i; };
+
+  const top = el('h2', '', '⚙ Ajustos' + (gameTitle ? ' · ' + gameTitle : '')); top.style.marginTop = '0'; card.appendChild(top);
+
+  section('📳 Vibració');
+  row('Vibració del joc', 'Quan el joc fa vibrar el mando, vibra el teu dispositiu (o el teu mando físic, si n\'hi ha un de connectat). Els mòbils només vibren tot/res; la intensitat s\'imita amb polsos curts.', check('vibrate'));
+
+  section('🧭 Moviment');
+  row('Giroscopi → palanca dreta', 'Gira el mòbil per apuntar o mirar al voltant, com una palanca dreta. Funciona millor en horitzontal.', check('gyro', () => { askMotionPermission(); startMotion(); }));
+  row('Només mentre premo LT', 'El giroscopi només actua mentre apuntes (LT premut). Evita que la càmera es mogui sola mentre camines.', check('gyroAim'));
+  row('Sensibilitat del giroscopi', '', range('gyroSens', 0.3, 3, 0.1));
+  row('Invertir esquerra/dreta', 'Si apuntes cap a l\'altre costat, marca-ho.', check('invX'));
+  row('Invertir amunt/avall', '', check('invY'));
+  row('Volant (inclinació)', 'Inclina el mòbil com un volant: mou la palanca esquerra a esquerra/dreta. Ideal per a jocs de cotxes.', check('tilt', () => { askMotionPermission(); startMotion(); }));
+  row('Inclinació per a gir total', 'Graus que has d\'inclinar per arribar al màxim. Menys graus = volant més nerviós.', range('tiltRange', 15, 60, 1));
+  row('Invertir el volant', 'Si gira cap a l\'altre costat, marca-ho.', check('invTilt'));
+  const cal = el('button', 'ghost', 'Calibra'); cal.onclick = () => { motion.zero = motion.rawSteer; cal.textContent = 'Fet ✓'; setTimeout(() => cal.textContent = 'Calibra', 1200); };
+  row('Posició neutra', 'Subjecta el mòbil com vulguis tenir-lo «recte» i prem Calibra.', cal);
+
+  section('🕹 Disposició del mando tàctil');
+  const sel = el('select'); [['standard', 'Estàndard'], ['oneHand', 'Una mà'], ['racing', 'Cursa']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; sel.appendChild(o); });
+  sel.value = cfg.preset; sel.onchange = () => set('preset', sel.value, applyCfg);
+  row('Disposició', 'Estàndard: dues palanques. Una mà: tot en un costat (combina-ho amb el giroscopi per apuntar). Cursa: pedals grans (LT frena, RT accelera).', sel);
+  row('Mirall (per a esquerrans)', 'Passa el mando al costat contrari.', check('mirror', applyCfg));
+  row('Mida', '', range('scale', 0.6, 1.5, 0.05, applyCfg));
+  row('Opacitat', '', range('opacity', 0.3, 1, 0.05, applyCfg));
+  const chips = el('div', 'chips');
+  [[0, 'A'], [1, 'B'], [2, 'X'], [3, 'Y'], [4, 'LB'], [5, 'RB'], [6, 'LT'], [7, 'RT']].forEach(([idx, name]) => {
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = !!cfg.latch[idx];
+    c.onchange = () => { cfg.latch[idx] = c.checked; saveCfg(); applyCfg(); }; l.append(c, name); chips.appendChild(l);
+  });
+  row('Botons que es queden premuts', 'Un toc el prem i el següent l\'allibera, sense haver de mantenir el dit (accessibilitat, o per accelerar/córrer).', chips);
+
+  section('🎯 Per joc');
+  const pg = check('__pg'); pg.checked = perGame; pg.disabled = !gameTitle;
+  pg.onchange = () => { perGame = pg.checked; if (perGame) saveCfg(); else { try { localStorage.removeItem(titleKey()); } catch (_) {} saveJson('xcc.cfg', cfg); } };
+  row(gameTitle ? `Recorda aquests ajustos només per a «${gameTitle}»` : 'Recorda ajustos per joc', gameTitle ? 'Cada joc pot tenir el seu mando, giroscopi i volant. Els altres jocs fan servir els ajustos generals.' : 'Necessita que l\'amfitrió sàpiga quin joc és (no sempre és possible).', pg);
+
+  section('⏱ Latència');
+  row('Mostra la latència', 'Entrada: temps d\'anada i tornada de les teves ordres fins a l\'amfitrió. Vídeo: estimació (xarxa + buffer + descodificació) sense comptar el que triga la consola a generar la imatge.', check('hud', renderHud));
+  row('Buffer de vídeo automàtic', 'Si la imatge fa talls, augmenta un petit buffer; quan va net una estona, el torna a baixar. Així busca la mínima latència sense talls.', check('autoBuffer'));
+
+  section('📖 Guia ràpida');
+  [
+    ['Com connecto?', 'Navegador: obre l\'adreça que mostra l\'amfitrió (o escaneja el seu QR) i posa el PIN. App d\'Android: tria l\'amfitrió de la llista; l\'amfitrió t\'ha d\'acceptar.'],
+    ['Només mando', 'A la pantalla d\'entrada marca «Només mando»: no rep vídeo i el mòbil és un mando virtual (o hi pots connectar un mando físic). La partida es veu a la pantalla de l\'amfitrió.'],
+    ['Perquè hi ha dos canals', 'El vídeo va per WebRTC. Les ordres del mando van per un canal WebRTC sense reintents (poca latència) i, si no s\'obre, pel relé. Tu no has de fer res.'],
+    ['Jugador 1 o jugadors 2, 3, 4', 'Ho decideix l\'amfitrió. En mode compartit tots controleu el jugador 1; en mode jugadors cadascú té el seu mando (el joc ha de permetre cooperatiu local).'],
+    ['Botons de baix', 'Toca la pantalla i apareixen: ⚙ ajustos, ⏱ latència, 🎮 amaga/mostra el mando, ✖ surt.'],
+  ].forEach(([q, a]) => { const d = el('details'); d.append(el('summary', '', q), el('div', '', a)); card.appendChild(d); });
+
+  const close = el('button', '', 'Tanca'); close.style.marginTop = '16px'; close.onclick = () => $('cfg').classList.add('hidden'); card.appendChild(close);
+}
+$('bCfg').onclick = () => { renderCfg(); $('cfg').classList.remove('hidden'); };
+$('bHud').onclick = () => { cfg.hud = !cfg.hud; saveCfg(); renderHud(); };
+loadCfg(); applyCfg();
 
 // ------------------------------------------------------------ Botons
 $('go').onclick = () => {
@@ -414,6 +672,10 @@ function setPadOnly(on) { padOnly = !!on; try { localStorage.setItem('xcc.padonl
 function defaultName() { return params.get('name') || (navigator.userAgentData?.platform || 'Dispositiu'); }
 
 $('padOnlyBox').checked = padOnly;
+
+// Enllaç del QR (?pin=123456): omple el PIN i entra directament
+const qrPin = params.get('pin');
+if (qrPin && /^\d{4,8}$/.test(qrPin)) { $('pin').value = qrPin; setTimeout(() => $('go').click(), 0); }
 
 // Mode automàtic (l'app d'Android): demana accés directament
 if (params.get('auto') === '1') { name = defaultName(); mode = 'request'; $('err').textContent = 'Connectant…'; connect(); }

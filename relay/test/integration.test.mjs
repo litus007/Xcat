@@ -21,6 +21,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
         'gamepadAdapter.enabled': false, 'gamepadAdapter.swapFace': false, 'gamepadAdapter.deadzone': 8, ...prefsOverride };
     const events = [];            // gamepadconnected / disconnected
     const handlers = {};
+    const rumbleHandler = { fn: null };
     const toasts = [];
     const pcs = [];
 
@@ -34,6 +35,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
         async addIceCandidate(c) { this.calls.push(['ice', c]); }
         getSenders() { return [{ track: { kind: 'video' }, getParameters: () => ({}), setParameters: async p => { this.params = p; } }]; }
         async getStats() { const m = new Map(); m.set('o', { type: 'outbound-rtp', kind: 'video', qualityLimitationReason: this.limit || 'none' }); return m; }
+        createDataChannel(label, opts) { const dc = { label, opts, listeners: {}, binaryType: null, addEventListener(n, f) { (this.listeners[n] ||= []).push(f); }, emit(n, e) { (this.listeners[n] || []).forEach(f => f(e)); } }; (this.dcs ||= []).push(dc); return dc; }
         close() { this.closed = true; }
         fire(n) { (this.listeners[n] || []).forEach(f => f({})); }
     }
@@ -50,9 +52,9 @@ function buildEnv(relayPort, prefsOverride = {}) {
     }
 
     const source = { getReceivers: () => [{ track: { kind: 'video', readyState: 'live', id: 'v-orig' } }, { track: { kind: 'audio', readyState: 'live', id: 'a-orig' } }] };
-    const pillEl = { classList: { remove() {}, add() {} }, remove() { pillEl.removed = true; }, textContent: '' };
+    const pillEl = { addEventListener() {}, classList: { remove() {}, add() {} }, remove() { pillEl.removed = true; }, textContent: '' };
 
-    const win = { setTimeout, clearTimeout, setInterval, clearInterval, performance, BX_EXPOSED: { toggleLocalCoOp: v => coopCalls.push(v) }, navigator: { getGamepads: () => [null, null, null, null] }, localStorage: (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })() };
+    const win = { addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, performance, BX_EXPOSED: { toggleLocalCoOp: v => coopCalls.push(v) }, navigator: { getGamepads: () => [null, null, null, null] }, localStorage: (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })() };
     class XboxOriginWebSocket extends WebSocket {
         constructor(url) { super(url, { headers: { Origin: 'https://www.xbox.com' } }); }
     }
@@ -73,7 +75,10 @@ function buildEnv(relayPort, prefsOverride = {}) {
         '@utils/pref-utils': { getGlobalPref: k => prefs[k], getStreamPref: () => false },
         '@utils/toast': { Toast: { show: (...a) => toasts.push(a) } },
         '@utils/translation': { t: (k, v) => k + (v ? ':' + JSON.stringify(v) : '') },
-        '@utils/monkey-patches': { getNativeRTCPeerConnection: () => MockPC, getNativeAudioContext: () => MockAudioContext, getNativeSetLocalDescription: () => MockPC.prototype.setLocalDescription },
+        '@utils/monkey-patches': { getNativeRTCPeerConnection: () => MockPC, getNativeAudioContext: () => MockAudioContext, getNativeSetLocalDescription: () => MockPC.prototype.setLocalDescription, getNativeCreateDataChannel: () => MockPC.prototype.createDataChannel },
+        '@modules/relay/relay-panel': { RelayPanel: { toggle() {}, refresh() {}, open() {}, close() {}, isOpen: () => false } },
+        '@modules/clip-recorder': { ClipRecorder: { isSupported: () => false, getInstance: () => ({ isActive: () => false }) } },
+        '@modules/relay/rumble-tap': { RumbleTap: { setup(f) { rumbleHandler.fn = f; } } },
         '@utils/bx-event': { BxEvent: { dispatch: (_t, name, data) => events.push([name, data.gamepad.id, data.gamepad.index]) } },
     };
 
@@ -82,7 +87,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
     const { RelayHost } = load('relay/relay-host.ts');
     const adapter = adapterMod.GamepadAdapter.getInstance();
     adapter.install();
-    return { RelayHost, adapter, handlers, events, toasts, pcs, prefs, pillEl, coopCalls, audioInfo };
+    return { RelayHost, adapter, handlers, events, toasts, pcs, prefs, pillEl, coopCalls, audioInfo, rumbleHandler };
 }
 
 const frame = (buttons = {}, axes = [0, 0, 0, 0]) => {
@@ -658,6 +663,63 @@ test('per defecte els espectadors reben la mateixa resolució que l\'amfitrió: 
     await sleep(6000);                      // ...passen més de dos mostrejos d'adaptació
     assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1, 'la resolució no es redueix mai');
     assert.equal(pc.params.degradationPreference, 'maintain-resolution');
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('vibració del joc → espectador (mòbil o mando), informació de la partida i ping de latència', async () => {
+    const relay = createRelay({ pin: '121212', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '121212', name: 'Mòbil', padOnly: true });
+    const joined = await v.json('joined');
+    v.sendBinary(frame({ 0: 255 }));
+    await until(() => env.adapter.remotes.has(joined.id));
+    assert.equal((await v.json('info')).type, 'info');   // informació de la partida en entrar
+
+    // El joc fa vibrar el mando 1: l'espectador (únic mando remot) ho rep
+    env.rumbleHandler.fn({ gamepadIndex: 0, leftMotorPercent: 80, rightMotorPercent: 20, leftTriggerMotorPercent: 0, rightTriggerMotorPercent: 0, durationMs: 250 });
+    const r = await v.json('rumble');
+    assert.deepEqual([r.l, r.r, r.ms], [80, 20, 250]);
+
+    // Un altre mando (índex 2) no és d'aquest espectador en mode compartit
+    env.rumbleHandler.fn({ gamepadIndex: 2, leftMotorPercent: 100, rightMotorPercent: 100, leftTriggerMotorPercent: 0, rightTriggerMotorPercent: 0, durationMs: 100 });
+    await sleep(150);
+
+    // Ping de latència: l'amfitrió el retorna
+    v.sendJson({ type: 'echo', t: 777 });
+    assert.equal((await v.json('echo')).t, 777);
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('canal de dades d\'entrada: el mando arriba pel canal WebRTC (sense passar pel relé) i s\'oblida en marxar', async () => {
+    const relay = createRelay({ pin: '343434', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    const host = env.RelayHost.getInstance();
+    host.setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '343434' });
+    const joined = await v.json('joined'); await v.json('signal');
+    const dc = env.pcs[0].dcs[0];
+    assert.equal(dc.label, 'xcat-input');
+    assert.deepEqual(dc.opts, { ordered: false, maxRetransmits: 0 });
+
+    // Fotograma d'entrada sense identificador (el relé en posaria un; aquí el posa l'amfitrió pel canal)
+    const raw = frame({ 0: 255 });
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    dc.emit('message', { data: ab });
+    await until(() => env.adapter.remotes.has(joined.id));
     env.handlers['state.stopped']();
     await relay.close();
 });

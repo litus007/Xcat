@@ -388,3 +388,36 @@ test('mode només mando: el relé avisa l\'amfitrió amb padOnly (viewer-joined 
     assert.deepEqual(hello.viewers.map(x => [x.name, x.padOnly]).sort(), [['Mòbil', true], ['TV', false]]);
     await relay.close();
 });
+
+test('vibració, informació de la partida i ping de latència: el relé els encamina entre amfitrió i espectadors', async () => {
+    const { relay, port } = await setup();
+    const origin = `http://127.0.0.1:${port}`;
+    const host = await connect(port, { role: 'host', origin: XBOX });
+    await host.json('hello');
+
+    const v = await connect(port, { role: 'viewer', origin });
+    v.sendJson({ type: 'join', pin: '123456', name: 'Mòbil' });
+    const joined = await v.json('joined');
+    await host.json('viewer-joined');
+
+    // Vibració: només percentatges (saturats) i durada
+    host.sendJson({ type: 'rumble', to: joined.id, l: 150, r: 40, lt: -5, rt: 0, ms: 300, extra: 'ignorat' });
+    assert.deepEqual(await v.json('rumble'), { type: 'rumble', l: 100, r: 40, lt: 0, rt: 0, ms: 300 });
+
+    // Informació de la partida: arriba als espectadors i als que entren més tard
+    host.sendJson({ type: 'info', title: 'Forza Horizon 6' });
+    assert.equal((await v.json('info')).title, 'Forza Horizon 6');
+    const late = await connect(port, { role: 'viewer', origin });
+    late.sendJson({ type: 'join', pin: '123456', name: 'Tard' });
+    await late.json('joined');
+    assert.equal((await late.json('info')).title, 'Forza Horizon 6');
+
+    // Latència: espectador → relé → amfitrió → relé → espectador
+    v.sendJson({ type: 'echo', t: 12345 });
+    const echoAtHost = await host.json('echo');
+    assert.equal(echoAtHost.from, joined.id);
+    assert.equal(echoAtHost.t, 12345);
+    host.sendJson({ type: 'echo', to: joined.id, t: echoAtHost.t });
+    assert.equal((await v.json('echo')).t, 12345);
+    await relay.close();
+});

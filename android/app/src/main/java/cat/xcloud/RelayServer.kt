@@ -118,6 +118,7 @@ class RelayServer(
     private var scheduler: ScheduledExecutorService? = null
 
     @Volatile private var host: Client? = null
+    @Volatile private var lastInfo: JSONObject? = null   // informació de la partida (títol...) per als espectadors que entren més tard
     private val viewers = ConcurrentHashMap<Int, Client>()
     private val pending = ConcurrentHashMap<Int, Pending>()
     private val failures = ConcurrentHashMap<String, Failure>()
@@ -428,11 +429,28 @@ class RelayServer(
     private fun onHostGone(client: Client) {
         if (host !== client) return
         host = null
+        lastInfo = null
         viewers.values.filter { it.joined }.forEach { it.sendText(JSONObject().put("type", "host-offline")) }
     }
 
     private fun onHostMessage(msg: JSONObject) {
         when (msg.optString("type")) {
+            "rumble" -> {
+                // Vibració del joc cap a un espectador (mòbil o mando): només percentatges i durada
+                val v = viewers[msg.optInt("to")]
+                if (v != null && v.joined) {
+                    v.sendText(JSONObject().put("type", "rumble")
+                        .put("l", msg.optInt("l").coerceIn(0, 100)).put("r", msg.optInt("r").coerceIn(0, 100))
+                        .put("lt", msg.optInt("lt").coerceIn(0, 100)).put("rt", msg.optInt("rt").coerceIn(0, 100))
+                        .put("ms", msg.optInt("ms").coerceIn(0, 65535)))
+                }
+            }
+            "echo" -> viewers[msg.optInt("to")]?.sendText(JSONObject().put("type", "echo").put("t", msg.optLong("t")))
+            "info" -> {
+                val info = JSONObject().put("type", "info").put("title", msg.optString("title", "").take(80))
+                lastInfo = info
+                viewers.values.filter { it.joined }.forEach { it.sendText(info) }
+            }
             "signal" -> {
                 val v = viewers[msg.optInt("to")]
                 if (v != null && v.joined) {
@@ -532,6 +550,7 @@ class RelayServer(
         client.joinTimeout?.cancel(false)
         rememberDevice(client)
         client.sendText(JSONObject().put("type", "joined").put("id", id).put("hostOnline", host != null))
+        lastInfo?.let { client.sendText(it) }
         host?.sendText(viewerJson(client).put("type", "viewer-joined"))
     }
 
@@ -566,6 +585,10 @@ class RelayServer(
 
                 failures.remove(client.ip)
                 admit(client, msg)
+            }
+            "echo" -> if (client.joined) {
+                // Ping de latència: viatja fins a l'amfitrió i torna (vegeu onHostMessage)
+                host?.sendText(JSONObject().put("type", "echo").put("from", client.id).put("t", msg.optLong("t")))
             }
             "signal" -> if (client.joined) {
                 host?.sendText(JSONObject().put("type", "signal").put("from", client.id)

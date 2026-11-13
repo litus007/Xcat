@@ -516,6 +516,20 @@ export class GamepadAdapter {
     private remotePads = new Map<number, any>();
     private remoteSlots = new Map<number, number>();
 
+    /**
+     * Espectadors que fan de mando del jugador `index` (per reenviar-hi la vibració del joc).
+     * Mode compartit: tots són el jugador 1 (índex 0). Mode jugadors: cadascú té la seva ranura.
+     */
+    viewersForGamepad(index: number): number[] {
+        if (this.config.remoteMode === 'players') {
+            const ids: number[] = [];
+            this.remoteSlots.forEach((slot, id) => slot === index && ids.push(id));
+            return ids;
+        }
+
+        return index === 0 ? [...this.remotes.keys()] : [];
+    }
+
     /** S'avisa quan entra o surt un espectador (el mando digital de l'amfitrió en depèn, vegeu VirtualPad). */
     onRemotesChanged: (() => void) | null = null;
 

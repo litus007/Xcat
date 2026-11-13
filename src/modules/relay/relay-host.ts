@@ -7,7 +7,10 @@ import { getGlobalPref } from "@utils/pref-utils";
 import { Toast } from "@utils/toast";
 import { t } from "@utils/translation";
 import { GamepadAdapter } from "@modules/gamepad-adapter";
-import { getNativeAudioContext, getNativeRTCPeerConnection, getNativeSetLocalDescription } from "@utils/monkey-patches";
+import { getNativeAudioContext, getNativeCreateDataChannel, getNativeRTCPeerConnection, getNativeSetLocalDescription } from "@utils/monkey-patches";
+import { RumbleTap, type RumbleData } from "@modules/relay/rumble-tap";
+import { RelayPanel, type PanelState } from "@modules/relay/relay-panel";
+import { ClipRecorder } from "@modules/clip-recorder";
 
 /** Mida d'un fotograma d'entrada de l'espectador (sense l'identificador que hi afegeix el relé). */
 const INPUT_FRAME_SIZE = 26;
@@ -23,6 +26,7 @@ const JOIN_RETRIES = 15;
 const RELAY_TOTAL_BITRATE = 12_000_000; // pressupost total cap als espectadors: la Wi-Fi de l'amfitrió també rep el vídeo d'xCloud
 const RELAY_TOTAL_BITRATE_SAME_RES = 16_000_000; // amb «igual que l'amfitrió» (p. ex. 1080p) cal més taxa de bits perquè no es vegi pixelat
 const RELAY_MIN_BITRATE = 3_000_000;
+const RUMBLE_MIN_GAP_MS = 30;           // màxim ~33 ordres de vibració per segon cap a cada espectador
 const ADAPT_INTERVAL_MS = 2500;        // cada quant es mira si el dispositiu que comparteix va just
 const ADAPT_STEPS = [1, 1.5, 2];        // multiplicadors extra de reducció de resolució (0 = cap)
 const ADAPT_BAD_TICKS = 2;              // mostrejos seguits "limitat per CPU" abans de baixar un graó
@@ -76,6 +80,7 @@ export class RelayHost {
     private source: RTCPeerConnection | null = null;   // connexió d'xCloud d'on surt el vídeo (fixada en començar)
     private sourceHeight = 0;                          // alçada del vídeo de la partida (per calcular la reducció)
     private adaptTimer: number | null = null;
+    private rumbleLast = new Map<number, { t: number; key: string }>();
     private info: { pin: string; urls: string[]; name?: string } | null = null;
     private audio: { ctx: AudioContext; sink: HTMLAudioElement; track: MediaStreamTrack } | null = null;
 
@@ -88,6 +93,73 @@ export class RelayHost {
     setup() {
         BxEventBus.Stream.on('state.playing', () => this.start());
         BxEventBus.Stream.on('state.stopped', () => this.stop());
+
+        // La vibració del joc arriba d'xCloud i es reenvia als espectadors (mòbil que vibra o mando amb motors)
+        RumbleTap.setup(data => this.onRumble(data));
+
+        // Tauler «Compartir partida» (QR, espectadors, guia): Ctrl+Alt+R o clic a la bombolla del relé
+        window.addEventListener('keydown', e => {
+            if (e.ctrlKey && e.altKey && e.code === 'KeyR') {
+                e.preventDefault();
+                this.togglePanel();
+            }
+        });
+    }
+
+    /** Vibració del joc → espectadors que fan de mando d'aquell jugador. */
+    private onRumble(data: RumbleData) {
+        if (!this.active || !this.ws) {
+            return;
+        }
+
+        const now = performance.now();
+        const stop = !data.leftMotorPercent && !data.rightMotorPercent && !data.leftTriggerMotorPercent && !data.rightTriggerMotorPercent;
+        const key = `${data.leftMotorPercent}|${data.rightMotorPercent}|${data.leftTriggerMotorPercent}|${data.rightTriggerMotorPercent}`;
+
+        for (const id of this.adapter.viewersForGamepad(data.gamepadIndex)) {
+            const last = this.rumbleLast.get(id);
+            // Sempre passa l'aturada; la resta, limitada en freqüència i sense repetir el mateix valor seguit
+            if (!stop && last && (now - last.t < RUMBLE_MIN_GAP_MS || (last.key === key && now - last.t < 150))) {
+                continue;
+            }
+
+            this.rumbleLast.set(id, { t: now, key: stop ? 'stop' : key });
+            this.send({
+                type: 'rumble', to: id,
+                l: data.leftMotorPercent, r: data.rightMotorPercent,
+                lt: data.leftTriggerMotorPercent, rt: data.rightTriggerMotorPercent,
+                ms: data.durationMs,
+            });
+        }
+    }
+
+    togglePanel() {
+        RelayPanel.toggle(() => this.panelState());
+    }
+
+    private panelState(): PanelState | null {
+        if (!this.info || !this.active) {
+            return null;
+        }
+
+        return {
+            pin: this.info.pin,
+            urls: this.info.urls,
+            mode: String(getGlobalPref(GlobalPref.RELAY_VIEWER_MODE)),
+            viewers: [...this.viewers.entries()].map(([id, v]) => ({ id, name: v.name, padOnly: v.padOnly })),
+            onKick: id => this.send({ type: 'kick', id }),
+            clip: ClipRecorder.isSupported() ? {
+                enabled: ClipRecorder.getInstance().isActive(),
+                save: () => ClipRecorder.getInstance().saveClip(),
+                seconds: () => ClipRecorder.getInstance().availableSeconds(),
+            } : undefined,
+        };
+    }
+
+    /** Informa els espectadors de la partida en curs (el visor hi lliga els seus ajustos de mando). */
+    private sendInfo() {
+        const title = STATES.currentStream.titleInfo?.product?.title || '';
+        this.send({ type: 'info', title });
     }
 
     // ---------------------------------------------------------------- Cicle de vida
@@ -268,6 +340,10 @@ export class RelayHost {
             case 'signal':
                 this.onSignal(msg.from, msg.data);
                 break;
+            case 'echo':
+                // Ping de latència d'un espectador: es retorna tal qual
+                this.send({ type: 'echo', to: msg.from, t: msg.t });
+                break;
             case 'join-request':
                 this.onJoinRequest({ rid: msg.rid, name: String(msg.name || '?'), deviceId: String(msg.deviceId || ''), ip: String(msg.ip || '') });
                 break;
@@ -292,6 +368,7 @@ export class RelayHost {
                 this.adapter.removeRemote(id);
             }
         });
+        this.sendInfo();
         for (const [id, peer] of Array.from(this.peers.entries())) {
             if (!listed.has(id) || listed.get(id)!.vsid !== peer.vsid) {
                 this.closePeer(peer);
@@ -539,6 +616,26 @@ export class RelayHost {
         };
         this.peers.set(id, peer);
 
+        // Canal de dades d'entrada (sense ordre ni reintents, com UDP): les ordres del mando arriben amb menys latència
+        // que pel WebSocket (TCP) quan la Wi-Fi perd paquets. Si no s'obre, l'espectador continua enviant pel relé.
+        try {
+            const dc = getNativeCreateDataChannel().call(pc, 'xcat-input', { ordered: false, maxRetransmits: 0 });
+            dc.binaryType = 'arraybuffer';
+            dc.addEventListener('message', e => {
+                if (!(e.data instanceof ArrayBuffer) || this.peers.get(id) !== peer) {
+                    return;
+                }
+
+                // Mateix fotograma que pel relé ([1][17 botons][4 eixos]) amb el prefix de l'identificador de l'espectador
+                const framed = new Uint8Array(e.data.byteLength + 1);
+                framed[0] = id;
+                framed.set(new Uint8Array(e.data), 1);
+                this.onInput(framed.buffer);
+            });
+        } catch (e) {
+            BxLogger.warning(this.LOG_TAG, 'No es pot crear el canal d\'entrada', e);
+        }
+
         const stream = new MediaStream();
         try {
             (video as any).contentHint = 'motion';
@@ -619,6 +716,7 @@ export class RelayHost {
         this.peers.delete(id);
         this.viewers.delete(id);
         this.lastRebuild.delete(id);
+        this.rumbleLast.delete(id);
         this.adapter.removeRemote(id);
         this.applyBitrates();
         this.showPill(true);
@@ -868,14 +966,16 @@ export class RelayHost {
         }
 
         if (!this.$pill) {
-            this.$pill = CE('div', { class: 'bx-relay-pill' });
+            this.$pill = CE('div', { class: 'bx-relay-pill', title: 'Clic: codis QR, espectadors i guia (Ctrl+Alt+R)', style: 'pointer-events:auto;cursor:pointer' });
+            this.$pill.addEventListener('click', () => this.togglePanel());
             document.documentElement.appendChild(this.$pill);
         }
 
         const url = this.info.urls[0] ?? '';
         const viewers = this.viewers.size ? ` · ${t('relay-viewers', { count: this.viewers.size })} · ${t('relay-diag-input', { count: this.activeRemotePads() })}` : '';
-        this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers}`;
+        this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers} · 📡 QR`;
         this.$pill.classList.remove('bx-gone');
+        RelayPanel.refresh();
 
         if (keepTimer) {
             return;

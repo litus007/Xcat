@@ -240,14 +240,28 @@ export function createRelay(options = {}) {
     }
 
     function onHostGone(client) {
+        lastInfo = host === client ? null : lastInfo;
         if (host !== client) return;
         host = null;
         log('Host desconnectat');
         for (const v of viewers.values()) v.joined && v.sendText({ type: 'host-offline' });
     }
 
+    const pct = (n) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+    let lastInfo = null;   // darrera informació de la partida enviada per l'amfitrió (títol...), per als espectadors que entren més tard
+
     function onHostMessage(client, msg) {
-        if (msg.type === 'signal') {
+        if (msg.type === 'rumble') {
+            // Vibració del joc cap a un espectador (mòbil o mando): només percentatges i durada
+            const v = viewers.get(msg.to);
+            v?.joined && v.sendText({ type: 'rumble', l: pct(msg.l), r: pct(msg.r), lt: pct(msg.lt), rt: pct(msg.rt), ms: Math.max(0, Math.min(65535, Number(msg.ms) || 0)) });
+        } else if (msg.type === 'echo') {
+            // Resposta de l'amfitrió a un ping de latència d'un espectador
+            viewers.get(msg.to)?.sendText({ type: 'echo', t: Number(msg.t) || 0 });
+        } else if (msg.type === 'info') {
+            lastInfo = { type: 'info', title: String(msg.title ?? '').slice(0, 80) };
+            for (const v of viewers.values()) v.joined && v.sendText(lastInfo);
+        } else if (msg.type === 'signal') {
             const v = viewers.get(msg.to);
             // Els candidats del host s'adrecen amb la IP per la qual el vídeo arriba a l'espectador
             v?.joined && v.sendText({ type: 'signal', data: rewriteMdns(msg.data, v.localIp) });
@@ -337,6 +351,7 @@ export function createRelay(options = {}) {
 
         log('Espectador', id, client.ip);
         client.sendText({ type: 'joined', id, hostOnline: !!host });
+        lastInfo && client.sendText(lastInfo);
         host?.sendText({ type: 'viewer-joined', id, name: client.name, vsid: client.vsid, padOnly: client.padOnly });
     }
 
@@ -373,6 +388,9 @@ export function createRelay(options = {}) {
 
             failures.delete(client.ip);
             admit(client, msg);
+        } else if (msg.type === 'echo' && client.joined) {
+            // Ping de latència: viatja fins a l'amfitrió i torna (vegeu onHostMessage)
+            host?.sendText({ type: 'echo', from: client.id, t: Number(msg.t) || 0 });
         } else if (msg.type === 'signal' && client.joined) {
             // Els candidats de l'espectador (mDNS) es tradueixen a la seva IP real
             host?.sendText({ type: 'signal', from: client.id, data: rewriteMdns(msg.data, client.ip) });

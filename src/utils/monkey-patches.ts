@@ -93,14 +93,18 @@ export function patchRtcCodecs() {
 let NativeRTCPeerConnection: typeof RTCPeerConnection | null = null;
 let NativeAudioContext: typeof AudioContext | null = null;
 let NativeSetLocalDescription: RTCPeerConnection['setLocalDescription'] | null = null;
+let NativeCreateDataChannel: RTCPeerConnection['createDataChannel'] | null = null;
 
 export const getNativeRTCPeerConnection = (): typeof RTCPeerConnection => NativeRTCPeerConnection ?? window.RTCPeerConnection;
 export const getNativeAudioContext = (): typeof AudioContext => NativeAudioContext ?? window.AudioContext;
 /** setLocalDescription sense el parche de còdec/taxa de bits d'xCloud (el repetidor porta els seus propis valors). */
+/** createDataChannel sense el parche que avisa d'un «dataChannelCreated» (el repetidor no és el canal d'xCloud). */
+export const getNativeCreateDataChannel = (): RTCPeerConnection['createDataChannel'] => NativeCreateDataChannel ?? RTCPeerConnection.prototype.createDataChannel;
 export const getNativeSetLocalDescription = (): RTCPeerConnection['setLocalDescription'] => NativeSetLocalDescription ?? RTCPeerConnection.prototype.setLocalDescription;
 
 export function patchRtcPeerConnection() {
     const nativeCreateDataChannel = RTCPeerConnection.prototype.createDataChannel;
+    NativeCreateDataChannel = nativeCreateDataChannel;
     RTCPeerConnection.prototype.createDataChannel = function() {
         // @ts-ignore
         const dataChannel = nativeCreateDataChannel.apply(this, arguments);

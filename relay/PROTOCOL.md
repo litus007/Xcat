@@ -33,6 +33,14 @@ El relé el reenvia a l'amfitrió amb l'identificador de l'espectador al davant 
 ## Mode «només mando» (`padOnly`)
 `join` accepta `padOnly: true`: l'espectador no vol vídeo, només fer de mando (mòbil com a mando virtual, o un mando físic connectat al mòbil). El relé guarda el flag i el reenvia a l'amfitrió a `viewer-joined` i a cada element de `hello.viewers`. L'amfitrió no crea cap connexió WebRTC per a aquest espectador (ni oferta, ni `resync`), però continua rebent els seus fotogrames d'entrada i li assigna el mando virtual igual que a un espectador normal. Només passen per la xarxa fotogrames de 26 bytes (uns 60 per segon): latència mínima i cap càrrega de codificació.
 
+## Vibració, informació de la partida i latència
+- **`rumble`** (amfitrió → relé, amb `to`): `{type:'rumble', to, l, r, lt, rt, ms}`. Són els percentatges (0-100) dels quatre motors i la durada en ms que el joc ha demanat. El relé els satura i els reenvia a l'espectador `to` (res més). L'amfitrió els treu del canal d'entrada d'xCloud i només els envia als espectadors que fan de mando d'aquell jugador (mode compartit: jugador 1; mode jugadors: la ranura de cadascú), com a màxim uns 33 per segon.
+- **`info`** (amfitrió → relé): `{type:'info', title}`. El relé el reenvia a tots els espectadors i el recorda per als que entrin més tard. El visor hi lliga els ajustos del mando per joc.
+- **`echo`** (ping de latència): l'espectador envia `{type:'echo', t}`; el relé el passa a l'amfitrió com `{type:'echo', from, t}`; l'amfitrió respon `{type:'echo', to, t}` i el relé el torna a l'espectador. L'espectador calcula el temps d'anada i tornada amb el seu propi rellotge.
+
+## Canal de dades d'entrada (WebRTC)
+Quan hi ha vídeo, l'amfitrió crea a cada connexió un `RTCDataChannel` anomenat `xcat-input` (`ordered:false`, `maxRetransmits:0`, és a dir, sense ordre ni reintents, com UDP). L'espectador hi envia els mateixos fotogrames de 26 bytes que pel relé (`[1][17 botons][4 eixos]`) i l'amfitrió hi afegeix l'identificador de l'espectador. Si el canal està obert, l'espectador l'usa per a l'entrada i només envia un batec cada segon pel relé; si no, tot va pel relé com abans. Els espectadors «només mando» no tenen connexió WebRTC i usen sempre el relé.
+
 ## Reconnexió sense permís
 Un dispositiu admès (amb PIN o amb aprovació) queda «recordat» 2 minuts, lligat al seu `deviceId` i a la seva IP, també després de desconnectar-se. Si torna a enviar `join {name, deviceId}` sense PIN durant aquest temps, el relé l'admet directament (sense `waiting` ni `join-request`), fins i tot si l'amfitrió no hi és en aquell moment (`joined {hostOnline:false}`). Un espectador expulsat (`kick`) s'oblida i torna a necessitar permís.
 

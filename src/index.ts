@@ -54,6 +54,7 @@ import { NetworkProfiles } from "./modules/network/network-profiles";
 import { ConnectionMonitor } from "./modules/network/connection-monitor";
 import { ScreenWakeLock } from "./modules/screen-wake-lock";
 import { RelayHost } from "./modules/relay/relay-host";
+import { ClipRecorder } from "./modules/clip-recorder";
 import { NewSiteSupport } from "./modules/ui/new-site-support";
 import { isNewXcloudSite, skipModule } from "@utils/site";
 
@@ -455,6 +456,7 @@ function main() {
         ConnectionMonitor.getInstance().setup();
         ScreenWakeLock.setup();
         !skipModule('relay') && RelayHost.getInstance().setup();
+        ClipRecorder.getInstance().setup();
     }
 
     if (isFullVersion()) {

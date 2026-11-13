@@ -65,6 +65,7 @@ export const enum GlobalPref {
     RELAY_VIEWER_MODE = 'relay.viewerMode',
     RELAY_BITRATE = 'relay.bitrate',
     RELAY_MAX_HEIGHT = 'relay.maxHeight',
+    CLIP_RECORDER_ENABLED = 'clip.enabled',
     MKB_HIDE_IDLE_CURSOR = 'mkb.cursor.hideIdle',
 
     SCREENSHOT_APPLY_FILTERS = 'screenshot.applyFilters',
@@ -132,6 +133,7 @@ export type GlobalPrefTypeMap = {
     [GlobalPref.RELAY_VIEWER_MODE]: string;
     [GlobalPref.RELAY_BITRATE]: number;
     [GlobalPref.RELAY_MAX_HEIGHT]: string;
+    [GlobalPref.CLIP_RECORDER_ENABLED]: boolean;
     [GlobalPref.MKB_HIDE_IDLE_CURSOR]: boolean;
     [GlobalPref.NATIVE_MKB_FORCED_GAMES]: string[];
     [GlobalPref.NATIVE_MKB_MODE]: NativeMkbMode;
@@ -284,6 +286,7 @@ export const ALL_PREFS: {
         GlobalPref.RELAY_VIEWER_MODE,
         GlobalPref.RELAY_BITRATE,
         GlobalPref.RELAY_MAX_HEIGHT,
+        GlobalPref.CLIP_RECORDER_ENABLED,
         GlobalPref.MKB_HIDE_IDLE_CURSOR,
         GlobalPref.NATIVE_MKB_FORCED_GAMES,
         GlobalPref.NATIVE_MKB_MODE,

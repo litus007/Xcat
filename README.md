@@ -103,6 +103,26 @@ No cal cap programa: el relé va dins de l'app. A la pantalla d'inici tria *Juga
 - **Un jugador per espectador**: cada espectador és un mando independent. **La ranura 0 (jugador 1) és sempre de l'amfitrió**; els espectadors són els jugadors 2, 3 i 4. L'script activa sol el *cooperatiu local* mentre hi ha espectadors i el torna a deixar com el tenies quan marxen. Que la consola ho accepti depèn del joc i de la consola: alguns jocs només admeten un mando en joc remot.
 - Als **navegadors** només es llegeixen mandos físics en pàgines segures (HTTPS); com que l'adreça local és HTTP, poden no funcionar. A Chrome/Edge es soluciona amb `chrome://flags/#unsafely-treat-insecure-origin-as-secure` (afegeix-hi l'adreça i reinicia). El mando tàctil i el teclat funcionen sempre, i a l'app d'Android els mandos físics funcionen sense res més.
 
+### Funcions avançades del relé (guia)
+El relé deixa que altres dispositius de la mateixa Wi-Fi vegin la teva partida i hi juguin. S'activa a *Ajustos → Relé*. Mentre hi ha partida, **Ctrl+Alt+R** (o un clic a la bombolla del relé) obre el tauler «📡 Compartir partida».
+
+| Funció | Què fa | On es configura |
+| --- | --- | --- |
+| **Codis QR** | El tauler mostra un QR per al vídeo + mando i un altre per al mode «només mando». L'enllaç porta el PIN i entra directament. | Tauler (Ctrl+Alt+R) |
+| **Només mando** | El dispositiu no rep vídeo: és un mando virtual (o hi connectes un mando físic). Latència mínima. Ideal: partida a la TV/ordinador i mòbil de mando. | Casella a la pantalla d'entrada del visor |
+| **Vibració** | La vibració del joc arriba al dispositiu que fa de mando (vibra el mòbil, o els motors d'un mando físic). | Visor ⚙ → Vibració |
+| **Giroscopi** | Gira el mòbil per apuntar (palanca dreta); opcionalment només mentre prems LT. | Visor ⚙ → Moviment |
+| **Volant** | Inclina el mòbil com un volant (palanca esquerra X), amb calibratge. | Visor ⚙ → Moviment |
+| **Disposicions del mando** | Estàndard, una mà o cursa; mirall (esquerrans), mida, opacitat i botons que es queden premuts (accessibilitat). Es poden desar **per joc**. | Visor ⚙ → Disposició |
+| **Latència** | El visor mostra la latència d'entrada i una estimació del vídeo (xarxa + buffer + descodificació) i ajusta sol un petit buffer per evitar talls. | Visor ⏱ / ⚙ |
+| **Canal d'entrada ràpid** | Les ordres del mando surten per un canal WebRTC sense reintents (com UDP) quan hi ha vídeo, amb el relé de reserva. | Automàtic |
+| **Resolució per espectador** | Per defecte igual que l'amfitrió; es pot limitar (720p…) per alleugerir. | Ajustos → Relé |
+| **Repetició instantània** | Grava en segon pla uns 30-60 s de la partida i els desa com a clip (.webm) amb **Ctrl+Alt+C**. Només a l'ordinador (no a l'app d'Android). | Ajustos → Relé |
+
+*Privacitat:* tot passa per la teva xarxa local; no hi ha cap servidor extern. Cal el PIN (o aprovar cada dispositiu) i pots expulsar qualsevol espectador des del tauler. No exposis el port 8787 a Internet; per jugar lluny, fes servir una VPN (Tailscale, ZeroTier).
+
+*Dependència nova:* els codis QR fan servir `qrcode-generator` (MIT). Executa `bun install` abans de compilar.
+
 ### Si no va
 - *L'amfitrió es desconnecta cada mig minut:* ja està corregit (el relé envia pings i l'amfitrió un batec). Si passa, mira que no tinguis una versió antiga del relé en marxa.
 - *Vull fer servir el mòbil només com a mando:* a la pantalla d'entrada de l'espectador (navegador o app) marca «🎮 Només mando (sense vídeo)». No rep vídeo: mostra el mando tàctil a pantalla completa (o fes servir un mando físic connectat al mòbil) i la partida es veu a la pantalla de l'amfitrió.

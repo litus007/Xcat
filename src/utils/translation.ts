@@ -412,6 +412,8 @@ const Texts = {
     "relay-mode-players": "Un jugador per espectador (cal el cooperatiu local)",
     "relay-bitrate": "Qualitat per espectador (taxa de bits)",
     "relay-height": "Resolució màxima per espectador",
+    "clip-enable": "Repetició instantània",
+    "clip-enable-note": "Grava en segon pla la partida (uns 30-60 s) i permet desar-ne un clip amb Ctrl+Alt+C o des del tauler del relé (Ctrl+Alt+R). Es desa a l'ordinador com a .webm i no es puja enlloc. Gasta una mica de CPU i uns 70 MB de memòria. No disponible a l'app d'Android.",
     "relay-height-note": "«Igual que l'amfitrió»: els espectadors reben la mateixa resolució que demana l'amfitrió (p. ex. 1080p) i mai es baixa; si el dispositiu que comparteix va just, perden fotogrames en lloc de resolució. Amb un límit (720p, 540p…) el vídeo és més lleuger i l'script baixa la resolució sol quan la CPU va justa.",
     "relay-height-original": "Igual que l'amfitrió",
     "relay-unavailable": "No es troba el relé. Al PC executa: bun relay/relay.mjs",
