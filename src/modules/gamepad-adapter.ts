@@ -197,7 +197,7 @@ export class GamepadAdapter {
     private profiles: Record<string, AdapterProfile> = {};
     private learningKeys = new Set<string>();
 
-    private config = { enabled: false, swapFace: false, deadzone: DEFAULT_DEADZONE, remoteMode: 'shared' };
+    private config = { enabled: false, swapFace: false, deadzone: DEFAULT_DEADZONE, remoteMode: 'players' };
     private configTimestamp = 0;
 
     private constructor() {
@@ -372,7 +372,10 @@ export class GamepadAdapter {
             sources.push(...this.activeRemoteStates());
         }
 
-        if (sources.length) {
+        // Mode jugadors: la consola necessita un jugador 1. Si l'amfitrió no té cap mando, se li crea un de neutre
+        const needsHostSlot = this.config.remoteMode === 'players' && remoteOn && mergeIndex < 0 && !result[0]?.connected;
+
+        if (sources.length || needsHostSlot) {
             if (mergeIndex >= 0) {
                 result[mergeIndex] = this.mergeSources(result[mergeIndex]!, mergeIndex, sources) as any;
                 this.setStandalone(false);
@@ -452,7 +455,8 @@ export class GamepadAdapter {
     private syncStandalone() {
         this.refreshConfig(true);
         const sharedRemotes = this.config.remoteMode !== 'players' && this.remotes.size > 0;
-        this.setStandalone((this.virtual.active || sharedRemotes) && !this.hasPhysicalPad());
+        const hostNeedsSlot = this.config.remoteMode === 'players' && this.remotes.size > 0;
+        this.setStandalone((this.virtual.active || sharedRemotes || hostNeedsSlot) && !this.hasPhysicalPad());
     }
 
     /** Avisa xCloud quan el mando digital passa a ser l'únic mando connectat (i viceversa). */
@@ -533,12 +537,15 @@ export class GamepadAdapter {
     /** S'avisa quan entra o surt un espectador (el mando digital de l'amfitrió en depèn, vegeu VirtualPad). */
     onRemotesChanged: (() => void) | null = null;
 
-    /**
-     * Quan hi ha un espectador, xCloud veu un mando connectat i amaga el seu comandament tàctil. Si l'amfitrió
-     * no té cap mando físic es queda sense controls: aleshores cal mostrar-li el mando digital.
-     */
-    hostNeedsPad(): boolean {
-        return this.remotes.size > 0 && !this.hasPhysicalPad();
+    /** Hi ha algun mòbil (espectador) connectat enviant entrada? */
+    hasRemotes(): boolean {
+        return this.remotes.size > 0;
+    }
+
+    /** Hi ha mòbils que comparteixen el jugador 1 de l'amfitrió? (en mode jugadors l'amfitrió segueix jugant) */
+    hasSharedRemotes(): boolean {
+        this.refreshConfig();
+        return this.config.remoteMode !== 'players' && this.remotes.size > 0;
     }
 
     setRemoteInput(id: number, buttons: number[], axes: number[]) {
@@ -562,6 +569,7 @@ export class GamepadAdapter {
         }
 
         this.remotePads.delete(id);
+        this.loggedAssign.delete(id);
         this.remoteSlots.delete(id);
 
         this.syncStandalone();
@@ -573,14 +581,43 @@ export class GamepadAdapter {
 
     private coOpForced = false;
 
-    private enableCoOp() {
-        if (this.coOpForced) {
-            return;
+    /** Traça sempre visible a la consola (BxLogger.info només surt en mode depuració). */
+    private diag(...args: any[]) {
+        console.log('%c[xCloud Català]%c Mandos', 'color:#4caf50;font-weight:bold', '', ...args);
+    }
+
+    private warnedCoOp = false;
+    private loggedAssign = new Set<number>();
+
+    /** Mentre hi hagi espectadors-jugadors, el cooperatiu s'ha de mantenir actiu encara que l'opció estigui apagada. */
+    keepsCoOp(): boolean {
+        return this.remoteSlots.size > 0;
+    }
+
+    /**
+     * Activa el cooperatiu local d'xCloud. Retorna false si encara no està disponible: abans que xCloud creï el
+     * gestor de mandos, `toggleLocalCoOp` és una funció buida (marcada amb `isStub`) que no fa res. En aquest cas no
+     * es dona per activat i es reintenta a cada lectura.
+     */
+    private enableCoOp(): boolean {
+        const toggle = (window as any).BX_EXPOSED?.toggleLocalCoOp;
+        if (typeof toggle !== 'function' || toggle.isStub) {
+            return false;
         }
 
-        this.coOpForced = true;
-        (window as any).BX_EXPOSED?.toggleLocalCoOp?.(true);
-        Toast.show(t('local-co-op'), t('enabled'), { instant: true });
+        if (!this.coOpForced) {
+            this.coOpForced = true;
+            toggle(true);
+            this.diag('cooperatiu local activat');
+            Toast.show(t('local-co-op'), t('enabled'), { instant: true });
+
+            // toggleLocalCoOp() reconnecta els mandos físics però ignora els nostres: cal anunciar-los de nou
+            this.remotePads.forEach(pad => {
+                pad.connected && BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
+            });
+        }
+
+        return true;
     }
 
     /** Quan no queda cap espectador-jugador, es torna al valor que té configurat l'usuari. */
@@ -615,7 +652,7 @@ export class GamepadAdapter {
         }
 
         // Primer s'habilita el cooperatiu: així xCloud ja tracta l'índex de cada mando en rebre'l
-        this.enableCoOp();
+        const coOp = this.enableCoOp();
 
         // Els espectadors són els jugadors 2, 3 i 4 (ranures 1..3); mai la 0
         const used = this.occupiedSlots(id);
@@ -637,6 +674,13 @@ export class GamepadAdapter {
 
         this.remotePads.set(id, pad);
         this.remoteSlots.set(id, slot);
+        this.diag(`espectador ${id} → jugador ${slot + 1} (cooperatiu local: ${coOp ? 'actiu' : 'NO disponible encara'}, mode: ${this.config.remoteMode})`);
+
+        if (!coOp && !this.warnedCoOp) {
+            this.warnedCoOp = true;
+            Toast.show(t('local-co-op'), t('local-co-op-unavailable'), { instant: true });
+        }
+
         BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
     }
 
@@ -653,6 +697,9 @@ export class GamepadAdapter {
     }
 
     private assignRemotePlayers(result: Array<Gamepad | null>) {
+        // Si el cooperatiu no estava disponible quan va entrar l'espectador, s'activa en quant ho estigui
+        !this.coOpForced && this.enableCoOp();
+
         const now = performance.now();
         const ids = Array.from(this.remotes.keys()).sort((x, y) => x - y);
 
@@ -682,6 +729,11 @@ export class GamepadAdapter {
                 pad.connected = true;
                 this.remoteSlots.set(id, slot);
                 BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
+            }
+
+            if (!this.loggedAssign.has(id)) {
+                this.loggedAssign.add(id);
+                this.diag(`lectura de mandos per a l'espectador ${id}:`, result.map((gp, i) => `${i}:${gp?.connected ? gp.id.slice(0, 28) : '-'}`).join(' | '), `cooperatiu: ${this.coOpForced ? 'actiu' : 'NO'}`);
             }
 
             pad.timestamp = now;

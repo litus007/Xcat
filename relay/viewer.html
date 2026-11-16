@@ -122,10 +122,12 @@ function showViewer() {
   $('bar').classList.remove('hidden');
   showBar();
   if (padOnly) {
-    // Sense vídeo: el mando tàctil sempre visible, i la pantalla desperta
-    touchPadOn = true;
-    $('pad').classList.remove('hidden'); $('padLabel').classList.remove('hidden');
-    $('bPad').classList.add('hidden'); $('bFs').classList.add('hidden');
+    // Sense vídeo: mando tàctil visible, però s'amaga sol si hi ha un mando físic/Bluetooth connectat; el botó 🎮 el mostra o l'amaga a mà
+    padManual = false;
+    touchPadOn = !hasPhysicalPad();
+    $('pad').classList.toggle('hidden', !touchPadOn); $('padLabel').classList.remove('hidden');
+    $('bPad').classList.remove('hidden'); $('bFs').classList.add('hidden');
+    updatePadLabel();
     keepAwake();
     return;
   }
@@ -178,7 +180,7 @@ function onMessage(m) {
     case 'joined':
       joined = true; myId = m.id; retry = 0; hostOnline = !!m.hostOnline; joinedAt = Date.now();
       showViewer();
-      if (padOnly) setStatus(m.hostOnline ? 'Connectat com a mando' : 'Connectat · esperant que l\'amfitrió iniciï la partida…');
+      if (padOnly) setStatus(m.hostOnline ? 'Connectat com a mando · si tens un mando Bluetooth, prem-hi un botó' : 'Connectat · esperant que l\'amfitrió iniciï la partida…');
       else if (!pc) setStatus(m.hostOnline ? 'Connectat · esperant el vídeo…' : 'Connectat · esperant que l\'amfitrió iniciï la partida…', true);
       else setStatus('Reconnectat');
       checkGamepadSupport();
@@ -333,6 +335,26 @@ if (params.get('host')) $('bFs').classList.add('hidden');
 const touch = { b: new Array(17).fill(0), a: [0, 0, 0, 0] };
 const keys = { b: new Array(17).fill(0), a: [0, 0, 0, 0] };
 let touchPadOn = matchMedia('(pointer: coarse)').matches;
+let padManual = false;   // l'usuari ha tocat el botó 🎮: deixa de manar la detecció automàtica del mando físic
+
+function hasPhysicalPad() {
+  try { for (const gp of navigator.getGamepads?.() || []) if (gp && gp.connected) return true; } catch (_) {}
+  return false;
+}
+function updatePadLabel() {
+  if (!padOnly) return;
+  $('padLabel').textContent = !touchPadOn && hasPhysicalPad() ? '🎮 Mando físic connectat' : '🎮 Mode mando';
+}
+function applyPadVisibility() { $('pad').classList.toggle('hidden', !touchPadOn); updatePadLabel(); }
+// Mode només mando: amb un mando Bluetooth/USB el tàctil sobra i s'amaga; en desconnectar-lo, torna
+addEventListener('gamepadconnected', () => {
+  if (padOnly && joined && !padManual) { touchPadOn = false; applyPadVisibility(); setStatus('🎮 Mando físic detectat · toca 🎮 per mostrar el tàctil'); }
+  else updatePadLabel();
+});
+addEventListener('gamepaddisconnected', () => {
+  if (padOnly && joined && !padManual && !hasPhysicalPad()) { touchPadOn = true; applyPadVisibility(); setStatus('🎮 Mando físic desconnectat · mando tàctil activat'); }
+  else updatePadLabel();
+});
 let last = new Uint8Array(FRAME), lastSent = 0;
 
 function readPhysical() {
@@ -644,7 +666,7 @@ function renderCfg() {
   section('📖 Guia ràpida');
   [
     ['Com connecto?', 'Navegador: obre l\'adreça que mostra l\'amfitrió (o escaneja el seu QR) i posa el PIN. App d\'Android: tria l\'amfitrió de la llista; l\'amfitrió t\'ha d\'acceptar.'],
-    ['Només mando', 'A la pantalla d\'entrada marca «Només mando»: no rep vídeo i el mòbil és un mando virtual (o hi pots connectar un mando físic). La partida es veu a la pantalla de l\'amfitrió.'],
+    ['Només mando', 'A la pantalla d\'entrada marca «Només mando»: no rep vídeo i el mòbil és un mando virtual. Si hi connectes un mando Bluetooth o USB (prem-hi un botó perquè el detecti), el mando tàctil s\'amaga sol i el mando físic pren el relleu; amb 🎮 el pots tornar a mostrar. La partida es veu a la pantalla de l\'amfitrió.'],
     ['Perquè hi ha dos canals', 'El vídeo va per WebRTC. Les ordres del mando van per un canal WebRTC sense reintents (poca latència) i, si no s\'obre, pel relé. Tu no has de fer res.'],
     ['Jugador 1 o jugadors 2, 3, 4', 'Ho decideix l\'amfitrió. En mode compartit tots controleu el jugador 1; en mode jugadors cadascú té el seu mando (el joc ha de permetre cooperatiu local).'],
     ['Botons de baix', 'Toca la pantalla i apareixen: ⚙ ajustos, ⏱ latència, 🎮 amaga/mostra el mando, ✖ surt.'],
@@ -680,7 +702,7 @@ if (qrPin && /^\d{4,8}$/.test(qrPin)) { $('pin').value = qrPin; setTimeout(() =>
 // Mode automàtic (l'app d'Android): demana accés directament
 if (params.get('auto') === '1') { name = defaultName(); mode = 'request'; $('err').textContent = 'Connectant…'; connect(); }
 $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
-$('bPad').onclick = () => { touchPadOn = !touchPadOn; $('pad').classList.toggle('hidden', !touchPadOn); };
+$('bPad').onclick = () => { touchPadOn = !touchPadOn; padManual = true; applyPadVisibility(); };
 $('bFs').onclick = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); };
 $('bLeave').onclick = () => { stopped = true; myId = 0; clearTimeout(reconnectTimer); ws?.close(); closePeer(); showJoin(''); };
 </script>

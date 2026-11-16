@@ -1,3 +1,4 @@
+import { GamepadAdapter } from "@modules/gamepad-adapter";
 import { isFullVersion } from "@macros/build" with { type: "macro" };
 
 import { MkbPresetKey, MouseConstant, MouseMapTo, WheelCode } from "@/enums/mkb";
@@ -590,7 +591,7 @@ export class EmulatedMkbHandler extends MkbHandler {
         this.isPolling = true;
         this.escKeyDownTime = -1;
 
-        window.BX_EXPOSED.toggleLocalCoOp(getStreamPref(StreamPref.LOCAL_CO_OP_ENABLED));
+        window.BX_EXPOSED.toggleLocalCoOp(getStreamPref(StreamPref.LOCAL_CO_OP_ENABLED) || GamepadAdapter.getInstance().keepsCoOp());
         this.resetXcloudGamepads();
         window.navigator.getGamepads = this.patchedGetGamepads;
 

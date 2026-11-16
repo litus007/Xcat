@@ -454,7 +454,7 @@ export class GlobalSettingsStorage extends BaseSettingsStorage<GlobalPref> {
         [GlobalPref.RELAY_VIEWER_MODE]: {
             requiredVariants: 'full',
             label: t('relay-mode'),
-            default: 'shared',
+            default: 'players',
             options: {
                 shared: t('relay-mode-shared'),
                 players: t('relay-mode-players'),
@@ -495,7 +495,6 @@ export class GlobalSettingsStorage extends BaseSettingsStorage<GlobalPref> {
             label: t('virtual-pad-enable'),
             note: t('virtual-pad-enable-note'),
             default: false,
-            unsupported: !STATES.userAgent.capabilities.touch,
         },
         [GlobalPref.VIRTUAL_PAD_OPACITY]: {
             requiredVariants: 'full',

@@ -179,6 +179,13 @@ button_color(name, normal, hover, active, disabled)
     backdrop-filter: blur(4px) brightness(1.5);
 }
 
+// Opcions dels desplegables natius: el navegador pinta la llista amb fons blanc,
+// i el text heretava el blanc del diàleg (només es veia l'opció sota el ratolí)
+select option, select optgroup {
+    background: #fff;
+    color: #000;
+}
+
 select[multiple], select[multiple]:focus {
     overflow: auto;
     border: none;

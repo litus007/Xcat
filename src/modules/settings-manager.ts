@@ -1,3 +1,4 @@
+import { GamepadAdapter } from "@modules/gamepad-adapter";
 import { GlobalPref, StreamPref, type AnyPref } from "@/enums/pref-keys";
 import { limitVideoPlayerFps, onChangeVideoPlayerType, updateVideoPlayer } from "./stream/stream-settings-utils";
 import { StreamStats } from "./stream/stream-stats";
@@ -39,7 +40,7 @@ export class SettingsManager {
 
         [StreamPref.LOCAL_CO_OP_ENABLED]: {
             onChange: () => {
-                BxExposed.toggleLocalCoOp(getStreamPref(StreamPref.LOCAL_CO_OP_ENABLED));
+                BxExposed.toggleLocalCoOp(getStreamPref(StreamPref.LOCAL_CO_OP_ENABLED) || GamepadAdapter.getInstance().keepsCoOp());
             },
         },
         [StreamPref.DEVICE_VIBRATION_MODE]: {

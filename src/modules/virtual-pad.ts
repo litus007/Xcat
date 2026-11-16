@@ -1,7 +1,7 @@
 import { GlobalPref } from "@/enums/pref-keys";
 import { BxEventBus } from "@utils/bx-event-bus";
 import { CE } from "@utils/html";
-import { getGlobalPref } from "@utils/pref-utils";
+import { getGlobalPref, setGlobalPref } from "@utils/pref-utils";
 import { GamepadAdapter, XAxis, XKey } from "@modules/gamepad-adapter";
 
 type ButtonDef = { key: XKey; label: string; cls: string };
@@ -35,36 +35,83 @@ export class VirtualPad {
     private $root: HTMLElement | null = null;
     private haptics = true;
     private playing = false;
+    private ready = false;
+    /** Decisió manual de l'usuari (botó de la barra del joc): true = mostrar, false = amagar, null = automàtic. */
+    private forced: boolean | null = null;
+    private lastNotified = false;
+    private readonly listeners: Array<(visible: boolean) => void> = [];
     private readonly adapter = GamepadAdapter.getInstance();
 
     /** Ha de cridar-se un cop a l'arrencada. */
     setup() {
+        this.ready = true;
         BxEventBus.Stream.on('state.playing', () => { this.playing = true; this.refresh(); });
         BxEventBus.Stream.on('state.stopped', () => { this.playing = false; this.hide(); });
         this.adapter.onRemotesChanged = () => this.onRemotesChanged();
     }
 
-    /** Es mostra si l'usuari l'ha activat, o si un espectador deixa l'amfitrió (mòbil/tauleta) sense comandament tàctil. */
-    private shouldShow(): boolean {
-        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED) || (VirtualPad.isTouchOnlyDevice() && this.adapter.hostNeedsPad());
+    /** El mòdul està instal·lat (si no, el botó de la barra del joc no té sentit). */
+    isReady(): boolean {
+        return this.ready;
+    }
+
+    isVisible(): boolean {
+        return !!this.$root;
+    }
+
+    /** Avisa quan el mando digital es mostra o s'amaga (per actualitzar el botó de la barra del joc). */
+    onVisibilityChanged(callback: (visible: boolean) => void) {
+        this.listeners.push(callback);
+    }
+
+    private notify() {
+        const visible = this.isVisible();
+        if (visible === this.lastNotified) {
+            return;
+        }
+
+        this.lastNotified = visible;
+        this.listeners.forEach(callback => callback(visible));
     }
 
     /**
-     * Dispositiu on tocar la pantalla és l'única entrada (mòbil, tauleta). Un PC amb pantalla tàctil però amb
-     * ratolí o teclat NO compta: allà xCloud no té comandament tàctil i el mando digital només molestaria.
+     * Botó de mostrar/amagar: funciona a qualsevol dispositiu (tàctil o ratolí) i té prioritat sobre la regla
+     * automàtica. També es recorda per a la propera partida. Retorna si queda visible.
      */
-    private static isTouchOnlyDevice(): boolean {
-        try {
-            return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
-        } catch (e) {
+    toggle(): boolean {
+        if (!this.playing) {
             return false;
         }
+
+        this.forced = !this.isVisible();
+        setGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED, this.forced, 'direct');
+        this.refresh();
+        return this.isVisible();
+    }
+
+    /**
+     * Regla automàtica (si l'usuari no ha decidit res amb el botó): es mostra si està activat a les opcions, i
+     * s'amaga mentre hi ha un mòbil que comparteix el jugador 1 (en mode jugadors l'amfitrió segueix jugant). En desconnectar-se el mòbil, torna.
+     */
+    private shouldShow(): boolean {
+        if (this.forced !== null) {
+            return this.forced;
+        }
+
+        if (this.adapter.hasSharedRemotes()) {
+            return false;
+        }
+
+        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED);
     }
 
     private onRemotesChanged() {
         if (!this.playing) {
             return;
         }
+
+        // Quan entra o surt un mòbil, torna a mandar la regla automàtica (l'usuari pot tornar a prémer el botó)
+        this.forced = null;
 
         const want = this.shouldShow();
         if (want && !this.$root) {
@@ -103,12 +150,14 @@ export class VirtualPad {
 
         document.documentElement.appendChild($root);
         this.adapter.setVirtualActive(true);
+        this.notify();
     }
 
     private hide() {
         this.adapter.setVirtualActive(false);
         this.$root?.remove();
         this.$root = null;
+        this.notify();
     }
 
     private vibrate() {

@@ -241,7 +241,8 @@ export const BxExposed = {
         / /g,
     ],
 
-    toggleLocalCoOp(enable: boolean) {},
+    // Funció buida marcada: el pedaç d'xCloud la substitueix quan crea el gestor de mandos (fins llavors no fa res)
+    toggleLocalCoOp: Object.assign((enable: boolean) => {}, { isStub: true }) as (enable: boolean) => void,
 
     beforePageLoad: isFullVersion() ? (page: PatchPage) => {
         BxLogger.info('beforePageLoad', page);
