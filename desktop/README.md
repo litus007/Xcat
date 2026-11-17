@@ -72,10 +72,12 @@ Sortida a `desktop/release/` (NSIS / portable a Windows). Usa `icon.ico` / `icon
 
 ## Pantalla d'inici i jugador remot
 
-En obrir l'app surt una pantalla d'inici (com la de l'app d'Android) amb dues opcions:
+En obrir l'app surt una pantalla d'inici (com la de l'app d'Android), amb fons verd animat i dos botons rodons:
 
-- **Jugar**: obre xbox.com/play amb l'script i el relé integrat.
-- **Unir-me a una partida de la xarxa**: cerca amb una difusió UDP (port 8788) els relés d'altres dispositius de casa (app d'Android o altre PC) i s'hi connecta com a **jugador remot**, amb vídeo o només mando (checkbox «Només mando»). També es pot escriure l'adreça a mà (`192.168.1.20` o `192.168.1.20:8787`). Els mandos físics del PC (USB o Bluetooth) es fan servir directament.
+- **Xbox Cloud**: obre xbox.com/play amb l'script i el relé integrat.
+- **Joc remot**: obre un panell que cerca amb una difusió UDP (port 8788) els relés d'altres dispositius de casa (app d'Android o altre PC) i s'hi connecta com a **jugador remot**, amb vídeo o només mando (checkbox «Només mando»). També es pot escriure l'adreça a mà (`192.168.1.20` o `192.168.1.20:8787`). Els mandos físics del PC (USB o Bluetooth) es fan servir directament.
+
+Es pot navegar amb el teclat (fletxes, Esc) i amb un mando (creueta/palanca, A per triar, B per tancar el panell).
 
 Notes:
 
