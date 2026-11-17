@@ -19,8 +19,10 @@ button.ghost { background: rgba(40,40,40,.8); border: 1px solid #888; }
 #status { position: fixed; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: rgba(20,20,20,.85); border: 1px solid #777; font-size: 13px; z-index: 8; pointer-events: none; transition: opacity .4s; }
 #status.hide { opacity: 0; }
 video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-/* Botons: a baix al centre i amagats; surten en tocar qualsevol lloc lliure de la pantalla i s'amaguen sols */
-#bar { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 9; transition: opacity .3s; }
+/* Botons: a baix al centre i amagats; surten només en prémer el botó discret (⋯) de la zona inferior central, i s'amaguen sols */
+#barHandle { position: fixed; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 8; width: 46px; height: 22px; padding: 0; border-radius: 999px; background: rgba(40,40,40,.35); border: 1px solid rgba(255,255,255,.35); color: #fff; font-size: 15px; line-height: 1; opacity: .45; touch-action: manipulation; }
+#barHandle:active { opacity: .9; }
+#bar { position: fixed; left: 50%; bottom: calc(36px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 9; transition: opacity .3s; }
 #bar.hide { opacity: 0; pointer-events: none; }
 #bar button { padding: 8px 12px; }
 #note { position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); font-size: 12px; opacity: .8; text-align: center; z-index: 8; pointer-events: none; }
@@ -75,6 +77,7 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 
 <video id="v" autoplay playsinline class="hidden"></video>
 <div id="status" class="hide"></div>
+<button id="barHandle" class="hidden" title="Menú (⚙ 🎮 ✖)" aria-label="Menú">⋯</button>
 <div id="bar" class="hidden hide">
   <button class="ghost hidden" id="unmute" title="Activa el so">🔊</button>
   <button class="ghost" id="bCfg" title="Ajustos del mando, moviment i guia">⚙</button>
@@ -113,13 +116,13 @@ function setStatus(text, sticky) {
 }
 function showJoin(msg) {
   $('join').classList.remove('hidden');
-  $('v').classList.add('hidden'); $('bar').classList.add('hidden'); $('pad').classList.add('hidden'); $('note').classList.add('hidden'); $('padLabel').classList.add('hidden');
+  $('v').classList.add('hidden'); $('bar').classList.add('hidden'); $('barHandle').classList.add('hidden'); $('pad').classList.add('hidden'); $('note').classList.add('hidden'); $('padLabel').classList.add('hidden');
   $('padOnlyBox').checked = padOnly;
   $('err').textContent = msg || '';
 }
 function showViewer() {
   $('join').classList.add('hidden');
-  $('bar').classList.remove('hidden');
+  $('bar').classList.remove('hidden'); $('barHandle').classList.remove('hidden');
   showBar();
   if (padOnly) {
     // Sense vídeo: mando tàctil visible, però s'amaga sol si hi ha un mando físic/Bluetooth connectat; el botó 🎮 el mostra o l'amaga a mà
@@ -314,20 +317,21 @@ function startPlayback() {
 $('unmute').onclick = () => { const v = $('v'); v.muted = false; v.play().catch(() => {}); $('unmute').classList.add('hidden'); setStatus('🔊 So activat'); };
 $('v').addEventListener('click', () => { const v = $('v'); if (v.paused) startPlayback(); });
 
-// Botons (mando, pantalla completa, sortir): amagats per defecte; apareixen en tocar un lloc lliure i s'amaguen als pocs segons.
-// Tocar els botons del mando tàctil (s'hi juga) no els fa aparèixer.
+// Botons (mando, pantalla completa, sortir): amagats per defecte; surten NOMÉS en prémer el botó discret ⋯ (zona inferior central,
+// lliure de botons del mando) i s'amaguen als pocs segons. Tocar la pantalla o el mando ja no els fa aparèixer, així no
+// molesten mentre es juga.
 let barTimer = 0;
 function showBar() {
   const bar = $('bar');
   bar.classList.remove('hide');
   clearTimeout(barTimer);
-  barTimer = setTimeout(() => bar.classList.add('hide'), 3500);
+  barTimer = setTimeout(() => bar.classList.add('hide'), 4500);
 }
-document.addEventListener('pointerdown', e => {
-  if (!joined && !myId) return;
-  if (e.target.closest && e.target.closest('#pad > *')) return;
-  showBar();
-}, true);
+$('barHandle').addEventListener('click', () => {
+  const bar = $('bar');
+  if (bar.classList.contains('hide')) showBar();
+  else { bar.classList.add('hide'); clearTimeout(barTimer); }
+});
 // A l'app d'Android la pantalla ja es força en horitzontal i completa: el botó de pantalla completa sobra
 if (params.get('host')) $('bFs').classList.add('hidden');
 

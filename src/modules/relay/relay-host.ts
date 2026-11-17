@@ -27,10 +27,10 @@ const RELAY_TOTAL_BITRATE = 12_000_000; // pressupost total cap als espectadors:
 const RELAY_TOTAL_BITRATE_SAME_RES = 16_000_000; // amb «igual que l'amfitrió» (p. ex. 1080p) cal més taxa de bits perquè no es vegi pixelat
 const RELAY_MIN_BITRATE = 3_000_000;
 const RUMBLE_MIN_GAP_MS = 30;           // màxim ~33 ordres de vibració per segon cap a cada espectador
-const ADAPT_INTERVAL_MS = 2500;        // cada quant es mira si el dispositiu que comparteix va just
+const ADAPT_INTERVAL_MS = 1500;        // cada quant es mira si el dispositiu que comparteix (o la xarxa) va just
 const ADAPT_STEPS = [1, 1.5, 2];        // multiplicadors extra de reducció de resolució (0 = cap)
-const ADAPT_BAD_TICKS = 2;              // mostrejos seguits "limitat per CPU" abans de baixar un graó
-const ADAPT_GOOD_TICKS = 12;            // mostrejos seguits bons abans de tornar a pujar un graó
+const ADAPT_BAD_TICKS = 2;              // mostrejos seguits «va just» (CPU, xarxa o pocs fotogrames) abans de baixar un graó
+const ADAPT_GOOD_TICKS = 20;            // mostrejos seguits bons abans de tornar a pujar un graó (evita pujar i baixar sense parar)
 const TRUSTED_KEY = 'BetterXcloud.RelayTrusted';
 const MAX_TRUSTED = 20;
 
@@ -79,6 +79,7 @@ export class RelayHost {
     private lastRebuild = new Map<number, number>();
     private source: RTCPeerConnection | null = null;   // connexió d'xCloud d'on surt el vídeo (fixada en començar)
     private sourceHeight = 0;                          // alçada del vídeo de la partida (per calcular la reducció)
+    private sourceFps = 0;                             // fotogrames per segon de la partida (per detectar que un espectador en perd)
     private adaptTimer: number | null = null;
     private rumbleLast = new Map<number, { t: number; key: string }>();
     private info: { pin: string; urls: string[]; name?: string } | null = null;
@@ -751,6 +752,73 @@ export class RelayHost {
         peer.queue = peer.queue.then(() => this.processSignal(peer, data)).catch(() => {});
     }
 
+    /**
+     * Fixa la taxa de bits inicial i mínima del codificador (paràmetres x-google-* de la descripció remota). Sense això
+     * el navegador comença a ~300 kbps i triga a pujar, i qualsevol petita pèrdua a la Wi-Fi el fa tornar a baix.
+     */
+    private tuneVideoSdp(sdp: string): string {
+        const startKbps = Math.min(Math.round((getGlobalPref(GlobalPref.RELAY_BITRATE) as number) * 1000), 8000);
+        const extra = `x-google-min-bitrate=${Math.min(2000, startKbps)};x-google-start-bitrate=${startKbps}`;
+        const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+        const lines = sdp.split(/\r?\n/);
+
+        // Payload types dels còdecs de vídeo i quins ja tenen línia fmtp
+        const pts = new Set<string>();
+        const hasFmtp = new Set<string>();
+        let section = '';
+        for (const line of lines) {
+            if (line.startsWith('m=')) {
+                section = line.startsWith('m=video') ? 'video' : 'other';
+            }
+            if (section !== 'video') {
+                continue;
+            }
+
+            const codec = line.match(/^a=rtpmap:(\d+) (H264|VP8|VP9|AV1)\//i);
+            codec && pts.add(codec[1]!);
+        }
+
+        if (!pts.size) {
+            return sdp;
+        }
+
+        section = '';
+        for (const line of lines) {
+            if (line.startsWith('m=')) {
+                section = line.startsWith('m=video') ? 'video' : 'other';
+            }
+            const fmtp = section === 'video' && line.match(/^a=fmtp:(\d+) /);
+            fmtp && pts.has(fmtp[1]!) && hasFmtp.add(fmtp[1]!);
+        }
+
+        const out: string[] = [];
+        section = '';
+        for (const line of lines) {
+            if (line.startsWith('m=')) {
+                section = line.startsWith('m=video') ? 'video' : 'other';
+            }
+
+            if (section !== 'video') {
+                out.push(line);
+                continue;
+            }
+
+            const fmtp = line.match(/^a=fmtp:(\d+) /);
+            if (fmtp && pts.has(fmtp[1]!) && !line.includes('x-google-')) {
+                out.push(`${line};${extra}`);
+                continue;
+            }
+
+            out.push(line);
+            const rtpmap = line.match(/^a=rtpmap:(\d+) /);
+            if (rtpmap && pts.has(rtpmap[1]!) && !hasFmtp.has(rtpmap[1]!)) {
+                out.push(`a=fmtp:${rtpmap[1]} ${extra}`);
+            }
+        }
+
+        return out.join(eol);
+    }
+
     private async processSignal(peer: Peer, data: any) {
         // Senyal d'una connexió anterior (ja substituïda): s'ignora
         if (this.peers.get(peer.id) !== peer || (data.sid && data.sid !== peer.sid)) {
@@ -763,7 +831,13 @@ export class RelayHost {
                     return;
                 }
 
-                await peer.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
+                try {
+                    await peer.pc.setRemoteDescription({ type: 'answer', sdp: this.tuneVideoSdp(data.sdp) });
+                } catch (e) {
+                    // Si el navegador no accepta els paràmetres afegits, es fa servir la resposta original
+                    BxLogger.warning(this.LOG_TAG, 'SDP ajustat rebutjat, es fa servir l\'original', e);
+                    await peer.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
+                }
                 peer.hasRemoteDescription = true;
 
                 const pending = peer.pendingCandidates;
@@ -795,6 +869,7 @@ export class RelayHost {
             stats?.forEach((r: any) => {
                 if (r.type === 'inbound-rtp' && r.kind === 'video' && r.frameHeight) {
                     this.sourceHeight = r.frameHeight;
+                    this.sourceFps = r.framesPerSecond || this.sourceFps;
                 }
             });
         } catch (e) {}
@@ -807,12 +882,10 @@ export class RelayHost {
     }
 
     private scaleFor(peer: Peer): number {
+        // Sense límit d'alçada els espectadors comencen amb la resolució de l'amfitrió; l'adaptació automàtica
+        // (graons d'ADAPT_STEPS) la baixa només si el dispositiu o la xarxa van justos
         const maxHeight = this.maxHeight();
-        if (!maxHeight) {
-            return 1; // els espectadors reben la mateixa resolució que l'amfitrió
-        }
-
-        const base = this.sourceHeight ? Math.max(1, this.sourceHeight / maxHeight) : 1;
+        const base = maxHeight && this.sourceHeight ? Math.max(1, this.sourceHeight / maxHeight) : 1;
         return Math.round(base * ADAPT_STEPS[peer.adaptStep]! * 100) / 100;
     }
 
@@ -825,10 +898,10 @@ export class RelayHost {
         const keepResolution = !this.maxHeight();
         const total = keepResolution ? RELAY_TOTAL_BITRATE_SAME_RES : RELAY_TOTAL_BITRATE;
         const each = Math.round(Math.min(perViewer, Math.max(RELAY_MIN_BITRATE, total / count)));
-        this.peers.forEach(peer => this.limitBitrate(peer.pc, each, this.scaleFor(peer), keepResolution));
+        this.peers.forEach(peer => this.limitBitrate(peer.pc, each, this.scaleFor(peer)));
     }
 
-    private async limitBitrate(pc: RTCPeerConnection, maxBitrate: number, scale = 1, keepResolution = false) {
+    private async limitBitrate(pc: RTCPeerConnection, maxBitrate: number, scale = 1) {
         for (const sender of pc.getSenders()) {
             if (sender.track?.kind !== 'video') {
                 continue;
@@ -839,11 +912,14 @@ export class RelayHost {
                 if (!params.encodings || !params.encodings.length) {
                     params.encodings = [{}];
                 }
-                params.encodings[0]!.maxBitrate = maxBitrate;
-                params.encodings[0]!.scaleResolutionDownBy = Math.max(1, scale);
-                // Mode «igual que l'amfitrió»: la resolució no es toca mai (si va just, baixen els fotogrames).
-                // Amb un límit configurat: es prefereix baixar resolució abans que perdre fluïdesa.
-                (params as any).degradationPreference = keepResolution ? 'maintain-resolution' : 'maintain-framerate';
+                const encoding = params.encodings[0] as any;
+                encoding.maxBitrate = maxBitrate;
+                encoding.scaleResolutionDownBy = Math.max(1, scale);
+                encoding.priority = 'high';
+                encoding.networkPriority = 'high';
+                // La fluïdesa va primer: si el dispositiu o la xarxa van justos, baixa la resolució i no els fotogrames
+                // (amb «maintain-resolution» els FPS s'ensorraven fins a ~20)
+                (params as any).degradationPreference = 'maintain-framerate';
                 await sender.setParameters(params);
             } catch (e) {
                 BxLogger.warning(this.LOG_TAG, 'No es pot fixar la taxa de bits', e);
@@ -856,25 +932,23 @@ export class RelayHost {
      * es baixa la resolució d'aquell espectador un graó; quan fa estona que va bé, es torna a pujar.
      */
     private adaptPeers() {
+        void this.refreshSourceHeight(); // manté al dia els fotogrames de la partida
         this.peers.forEach(peer => this.adaptPeer(peer));
     }
 
     private async adaptPeer(peer: Peer) {
-        // Amb «igual que l'amfitrió» no hi ha adaptació: la resolució es manté
-        if (!this.maxHeight()) {
-            return;
-        }
-
         if (peer.pc.connectionState !== 'connected' || typeof peer.pc.getStats !== 'function') {
             return;
         }
 
         let reason = 'none';
+        let outFps = 0;
         try {
             const stats = await peer.pc.getStats();
             stats.forEach((r: any) => {
                 if (r.type === 'outbound-rtp' && r.kind === 'video') {
                     reason = r.qualityLimitationReason || 'none';
+                    outFps = r.framesPerSecond || 0;
                 }
             });
         } catch (e) {
@@ -885,28 +959,29 @@ export class RelayHost {
             return;
         }
 
-        if (reason === 'cpu') {
+        // Va just si el navegador ho diu (CPU o xarxa) o si codifica molt per sota dels fotogrames de la partida
+        const lowFps = this.sourceFps >= 50 && outFps > 0 && outFps < this.sourceFps * 0.8;
+        const struggling = reason === 'cpu' || reason === 'bandwidth' || lowFps;
+
+        if (struggling) {
             peer.goodTicks = 0;
             peer.badTicks++;
             if (peer.badTicks >= ADAPT_BAD_TICKS && peer.adaptStep < ADAPT_STEPS.length - 1) {
                 peer.adaptStep++;
                 peer.badTicks = 0;
-                BxLogger.info(this.LOG_TAG, `Espectador ${peer.id}: CPU justa, es baixa la resolució (graó ${peer.adaptStep})`);
+                const why = reason !== 'none' ? reason : `${Math.round(outFps)} fps`;
+                console.log('%c[xCloud Català]%c Relé', 'color:#4caf50;font-weight:bold', '', `espectador ${peer.id}: va just (${why}), es baixa la resolució (graó ${peer.adaptStep})`);
                 this.applyBitrates();
             }
-        } else if (reason === 'none') {
+        } else {
             peer.badTicks = 0;
             peer.goodTicks++;
             if (peer.goodTicks >= ADAPT_GOOD_TICKS && peer.adaptStep > 0) {
                 peer.adaptStep--;
                 peer.goodTicks = 0;
-                BxLogger.info(this.LOG_TAG, `Espectador ${peer.id}: va bé, es puja la resolució (graó ${peer.adaptStep})`);
+                console.log('%c[xCloud Català]%c Relé', 'color:#4caf50;font-weight:bold', '', `espectador ${peer.id}: va bé, es puja la resolució (graó ${peer.adaptStep})`);
                 this.applyBitrates();
             }
-        } else {
-            // "bandwidth": ja ho gestiona l'estimació de xarxa del navegador
-            peer.badTicks = 0;
-            peer.goodTicks = 0;
         }
     }
 

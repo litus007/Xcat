@@ -2,8 +2,8 @@
  * xCloud Català — app d'escriptori
  *
  * 1. Engega el relé de xarxa local (el mateix que relay/relay.mjs)
- * 2. Obre xbox.com/play en una finestra Electron
- * 3. Injecta l'script a document-start (com l'APK) via CDP
+ * 2. Pantalla d'inici: jugar (xbox.com/play) o unir-se com a jugador remot a la partida d'un altre dispositiu
+ * 3. Injecta l'script a document-start (com l'APK) via preload
  *
  * Ús (des de la carpeta desktop/):
  *   # abans: bun build.ts  (des de l'arrel)
@@ -13,6 +13,8 @@
 import { app, BrowserWindow, ipcMain, session, shell, Menu, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
+import dgram from 'node:dgram';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -94,6 +96,138 @@ function stopRelay() {
   try { relay?.close?.(); } catch (_) {}
   relay = null;
   relayPort = 0;
+}
+
+// ---------------------------------------------------------------- Preferències (userData/prefs.json)
+
+const prefsPath = () => path.join(app.getPath('userData'), 'prefs.json');
+
+function loadPrefs() {
+  try { return JSON.parse(fs.readFileSync(prefsPath(), 'utf8')) || {}; } catch (_) { return {}; }
+}
+
+function savePrefs(patch) {
+  const next = { ...loadPrefs(), ...patch };
+  try {
+    fs.mkdirSync(path.dirname(prefsPath()), { recursive: true });
+    fs.writeFileSync(prefsPath(), JSON.stringify(next));
+  } catch (e) { console.error('[desktop] No s\'han pogut desar les preferències:', e && e.message); }
+  return next;
+}
+
+// ---------------------------------------------------------------- Jugador remot (visor)
+
+const DISCOVERY_PORT = 8788;
+
+/** Adreces IPv4 pròpies (per no llistar el relé d'aquest mateix ordinador) i adreces de difusió. */
+function localNetwork() {
+  const own = new Set(['127.0.0.1']);
+  const broadcasts = new Set(['255.255.255.255']);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const nic of list || []) {
+      if (nic.family !== 'IPv4' || nic.internal) continue;
+      own.add(nic.address);
+      const ip = nic.address.split('.').map(Number);
+      const mask = nic.netmask.split('.').map(Number);
+      broadcasts.add(ip.map((b, i) => (b | (~mask[i] & 255))).join('.'));
+    }
+  }
+  return { own, broadcasts: [...broadcasts] };
+}
+
+/** Mateix protocol que Discovery.kt: difusió UDP «XCC-DISCOVER» i resposta JSON dels relés. */
+function scanHosts(timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    const found = new Map();
+    const { own, broadcasts } = localNetwork();
+    let socket;
+    let timer;
+    let finished = false;
+
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      clearInterval(timer);
+      try { socket?.close(); } catch (_) {}
+      resolve([...found.values()]);
+    };
+
+    try {
+      socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      socket.on('error', done);
+      socket.on('message', (data, rinfo) => {
+        try {
+          const json = JSON.parse(data.toString('utf8'));
+          if (json.app !== 'xcloud-catala' || own.has(rinfo.address)) return;
+          found.set(rinfo.address, {
+            name: String(json.name || rinfo.address).slice(0, 32),
+            ip: rinfo.address,
+            port: Number.isInteger(json.port) ? json.port : 8787,
+            hostOnline: !!json.hostOnline,
+          });
+        } catch (_) { /* resposta no vàlida */ }
+      });
+      socket.bind(0, () => {
+        try { socket.setBroadcast(true); } catch (_) {}
+        const ping = () => {
+          const payload = Buffer.from('XCC-DISCOVER');
+          for (const target of broadcasts) socket.send(payload, DISCOVERY_PORT, target, () => {});
+        };
+        ping();
+        timer = setInterval(ping, 600); // UDP no és fiable: es repeteix
+      });
+    } catch (_) {
+      return done();
+    }
+    setTimeout(done, timeoutMs);
+  });
+}
+
+function showStart() {
+  const p = findFile(path.join(__dirname, 'start.html'));
+  if (!p) { mainWindow?.loadURL(START_URL); return; }
+  mainWindow?.loadFile(p);
+}
+
+function playXcloud() {
+  mainWindow?.loadURL(START_URL);
+}
+
+/** Obre el visor (relay/viewer.html) connectat al relé d'un altre dispositiu, igual que ViewerActivity a Android. */
+function openViewer({ ip, port, padOnly, name }) {
+  if (!/^[A-Za-z0-9.\-]{1,253}$/.test(String(ip || ''))) return { error: 'Adreça no vàlida.' };
+  const portNum = Number(port);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return { error: 'Port no vàlid.' };
+
+  const viewerPath = findFile(
+    path.join(__dirname, 'relay', 'viewer.html'),
+    path.join(ROOT, 'relay', 'viewer.html'),
+  );
+  if (!viewerPath) return { error: 'No s\'ha trobat el visor (relay/viewer.html).' };
+
+  const deviceName = String(name || '').trim().slice(0, 32) || os.hostname().slice(0, 32) || 'PC';
+  savePrefs({ deviceName: name ? deviceName : loadPrefs().deviceName, padOnly: !!padOnly });
+
+  mainWindow?.loadFile(viewerPath, {
+    query: { host: `${ip}:${portNum}`, auto: '1', padonly: padOnly ? '1' : '0', name: deviceName },
+  });
+  return { ok: true };
+}
+
+/**
+ * El visor s'obre des de file:// (context segur: així funciona l'API de mandos) i el relé només accepta espectadors
+ * del seu propi origen. Es reescriu l'Origin de la connexió WebSocket (només la que surt d'una pàgina local).
+ */
+function allowLocalViewerOrigin() {
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://*/*'] }, (details, callback) => {
+    const headers = { ...details.requestHeaders };
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === 'origin');
+    const origin = key ? headers[key] : undefined;
+    if (origin === 'null' || origin === 'file://') {
+      try { headers[key] = 'http://' + new URL(details.url).host; } catch (_) {}
+    }
+    callback({ requestHeaders: headers });
+  });
 }
 
 // ---------------------------------------------------------------- CSP + injecció document-start
@@ -188,7 +322,12 @@ function createWindow() {
 
   mainWindow.on('closed', () => { mainWindow = null; });
 
-  mainWindow.loadURL(START_URL);
+  // Pantalla d'inici (jugar o unir-se com a jugador remot), tret que s'hagi demanat anar directe a xCloud
+  if (process.env.XCAT_START_URL || loadPrefs().skipStart) {
+    mainWindow.loadURL(START_URL);
+  } else {
+    showStart();
+  }
 }
 
 function buildMenu() {
@@ -201,6 +340,18 @@ function buildMenu() {
           accelerator: 'CmdOrCtrl+R',
           click: () => mainWindow?.webContents.reload(),
         },
+        {
+          label: 'Pantalla d\'inici (jugar o unir-me com a jugador remot)',
+          accelerator: 'CmdOrCtrl+Shift+H',
+          click: () => { savePrefs({ skipStart: false }); showStart(); },
+        },
+        {
+          label: 'Jugar a xCloud',
+          accelerator: 'CmdOrCtrl+Shift+X',
+          click: () => playXcloud(),
+        },
+        { role: 'togglefullscreen', label: 'Pantalla completa', accelerator: 'F11' },
+        { type: 'separator' },
         {
           label: 'Eines de desenvolupament',
           accelerator: 'F12',
@@ -238,6 +389,15 @@ function setupIpc() {
   ipcMain.on('relay:start', (event) => {
     event.returnValue = relayPort || RELAY_PORT_DEFAULT;
   });
+
+  // Pantalla d'inici (només hi té accés start.html: vegeu preload.cjs)
+  ipcMain.handle('hosts:scan', () => scanHosts());
+  ipcMain.handle('viewer:join', (_event, opts) => openViewer(opts || {}));
+  ipcMain.handle('prefs:get', () => loadPrefs());
+  ipcMain.handle('xcloud:play', (_event, skipNextTime) => {
+    savePrefs({ skipStart: !!skipNextTime });
+    playXcloud();
+  });
 }
 
 // ---------------------------------------------------------------- Arrencada
@@ -250,6 +410,7 @@ app.whenReady().then(async () => {
   userScript = loadUserScript();
   setupIpc();
   stripCsp();
+  allowLocalViewerOrigin();
   buildMenu();
 
   try {

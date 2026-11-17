@@ -15,6 +15,16 @@ contextBridge.exposeInMainWorld('XcatDesktop', {
   },
 });
 
+// Pantalla d'inici (start.html, local): només ella pot cercar partides i obrir el visor
+if (location.protocol === 'file:' && /\/start\.html$/.test(location.pathname)) {
+  contextBridge.exposeInMainWorld('XcatStart', {
+    scan: () => ipcRenderer.invoke('hosts:scan'),
+    join: (opts) => ipcRenderer.invoke('viewer:join', opts),
+    play: (skipNextTime) => ipcRenderer.invoke('xcloud:play', !!skipNextTime),
+    getPrefs: () => ipcRenderer.invoke('prefs:get'),
+  });
+}
+
 function inject() {
   try {
     const code = ipcRenderer.sendSync('userscript:get');
@@ -26,7 +36,7 @@ function inject() {
   }
 }
 
-if (/(^|\.)xbox\.com$/.test(location.hostname) || process.env.XCAT_START_URL) {
+if (location.protocol !== 'file:' && (/(^|\.)xbox\.com$/.test(location.hostname) || process.env.XCAT_START_URL)) {
   // Quan el preload s'executa encara no existeix <html>, i l'script necessita document.documentElement (com amb
   // Tampermonkey a document-start). L'observador salta just quan es crea, abans que s'executi cap script de la pàgina.
   if (document.documentElement) {

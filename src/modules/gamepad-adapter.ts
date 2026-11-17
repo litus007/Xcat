@@ -516,7 +516,10 @@ export class GamepadAdapter {
     // ---------------------------------------------------------------- Espectadors remots (relé)
 
     /** Estat dels mandos dels espectadors, indexat per l'identificador que dona el relé. */
-    readonly remotes = new Map<number, { buttons: number[]; axes: number[]; lastSeen: number }>();
+    readonly remotes = new Map<number, { buttons: number[]; axes: number[]; lastSeen: number; press: number[] }>();
+
+    /** Un toc ràpid al mòbil es manté premut aquest temps (ms) perquè la consola no se'l perdi entre dues lectures. */
+    private static readonly MIN_PRESS_MS = 80;
     private remotePads = new Map<number, any>();
     private remoteSlots = new Map<number, number>();
 
@@ -550,7 +553,16 @@ export class GamepadAdapter {
 
     setRemoteInput(id: number, buttons: number[], axes: number[]) {
         const isNew = !this.remotes.has(id);
-        this.remotes.set(id, { buttons, axes, lastSeen: performance.now() });
+        const now = performance.now();
+        const prev = this.remotes.get(id);
+        const press = prev?.press ?? new Array<number>(17).fill(-1e9);
+        for (let i = 0; i < 17; i++) {
+            if (buttons[i] > 0.5 && !(prev && prev.buttons[i] > 0.5)) {
+                press[i] = now; // instant en què es prem el botó
+            }
+        }
+
+        this.remotes.set(id, { buttons, axes, lastSeen: now, press });
 
         if (isNew) {
             this.refreshConfig(true);
@@ -690,10 +702,17 @@ export class GamepadAdapter {
 
     private static readonly NEUTRAL = { buttons: new Array<number>(17).fill(0), axes: [0, 0, 0, 0] };
 
+    /** Estat d'un espectador amb el temps mínim de pulsació aplicat (els tocs molt breus no es perden). */
+    private heldState(r: { buttons: number[]; axes: number[]; press: number[] }) {
+        const now = performance.now();
+        const buttons = r.buttons.map((v, i) => (v <= 0.5 && now - r.press[i] < GamepadAdapter.MIN_PRESS_MS ? 1 : v));
+        return { buttons, axes: r.axes };
+    }
+
     /** Un espectador amb la pestanya en segon pla (sense dades > 3 s) es considera en repòs. */
     private activeRemoteStates() {
         const now = performance.now();
-        return Array.from(this.remotes.values()).map(r => now - r.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : r);
+        return Array.from(this.remotes.values()).map(r => now - r.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(r));
     }
 
     private assignRemotePlayers(result: Array<Gamepad | null>) {
@@ -738,7 +757,7 @@ export class GamepadAdapter {
 
             pad.timestamp = now;
             const state = this.remotes.get(id)!;
-            this.fillFromSources(pad, [now - state.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : state]);
+            this.fillFromSources(pad, [now - state.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(state)]);
             result[slot] = pad;
         }
     }

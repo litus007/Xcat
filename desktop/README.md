@@ -69,3 +69,17 @@ Sortida a `desktop/release/` (NSIS / portable a Windows). Usa `icon.ico` / `icon
 - Si la finestra és negra per la GPU: `XCAT_NO_GPU=1 npm start` (Windows PowerShell: `$env:XCAT_NO_GPU=1; npm start`).
 - Les traces es veuen al terminal des d'on has fet `npm start` (línies `[desktop]` i `[page]`).
 - L'script s'injecta des de `preload.cjs` (no per CDP); `XCAT_START_URL` permet provar amb una altra URL.
+
+## Pantalla d'inici i jugador remot
+
+En obrir l'app surt una pantalla d'inici (com la de l'app d'Android) amb dues opcions:
+
+- **Jugar**: obre xbox.com/play amb l'script i el relé integrat.
+- **Unir-me a una partida de la xarxa**: cerca amb una difusió UDP (port 8788) els relés d'altres dispositius de casa (app d'Android o altre PC) i s'hi connecta com a **jugador remot**, amb vídeo o només mando (checkbox «Només mando»). També es pot escriure l'adreça a mà (`192.168.1.20` o `192.168.1.20:8787`). Els mandos físics del PC (USB o Bluetooth) es fan servir directament.
+
+Notes:
+
+- «No tornis a mostrar aquesta pantalla» desa la preferència a `prefs.json` (carpeta de dades de l'app) i obre xCloud directament. Es recupera des del menú **xCloud Català → Pantalla d'inici** (Ctrl+Maj+H). **Jugar a xCloud**: Ctrl+Maj+X. **Pantalla completa**: F11.
+- El visor (`relay/viewer.html`) s'obre des d'un fitxer local perquè l'API de mandos hi funcioni; l'app reescriu l'`Origin` de la connexió WebSocket perquè el relé de l'amfitrió l'accepti, sense canviar cap servidor.
+- El relé d'aquest ordinador no apareix a la llista (no té sentit unir-s'hi a un mateix).
+

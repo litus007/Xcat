@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<title>xCloud Català</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; --green: #107c10; --blue: #2d6cdf; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0b0b0b; color: #eee; font: 15px 'Segoe UI', system-ui, Arial, sans-serif; }
+  main { width: min(640px, 94vw); padding: 28px 0; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 22px; opacity: .7; }
+  button { font: inherit; border: 0; border-radius: 12px; padding: 14px 18px; color: #fff; cursor: pointer; background: #333; }
+  button:hover { filter: brightness(1.15); }
+  button:disabled { opacity: .5; cursor: default; }
+  .big { display: block; width: 100%; text-align: left; font-size: 17px; margin-bottom: 12px; }
+  .play { background: var(--green); }
+  .join { background: var(--blue); }
+  .note { font-size: 13px; opacity: .65; margin: -4px 0 18px; }
+  section { margin-top: 18px; padding: 16px; border-radius: 14px; background: #161616; border: 1px solid #2a2a2a; }
+  section h2 { font-size: 16px; margin: 0 0 10px; }
+  .hosts { display: grid; gap: 8px; margin-bottom: 12px; }
+  .host { display: flex; justify-content: space-between; gap: 12px; align-items: center; text-align: left; background: #202020; border: 2px solid transparent; }
+  .host.sel { border-color: var(--blue); background: #1b2740; }
+  .host small { opacity: .7; }
+  .empty { opacity: .65; padding: 4px 0 8px; }
+  label.row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+  input[type=text] { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid #444; background: #1c1c1c; color: #fff; font: inherit; }
+  input[type=checkbox] { width: 18px; height: 18px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .actions .join { flex: 1; min-width: 200px; }
+  #msg { min-height: 1.4em; margin-top: 10px; color: #ff8a80; }
+  .skip { margin-top: 22px; opacity: .8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>xCloud Català</h1>
+  <p class="sub">Què vols fer?</p>
+
+  <button class="big play" id="play">🎮&nbsp; Jugar (Xbox Cloud Gaming / la meva consola)</button>
+  <p class="note">Obre xbox.com/play amb l'script. Si activem el relé, altres dispositius de casa s'hi podran unir.</p>
+
+  <section>
+    <h2>📺&nbsp; Unir-me a una partida de la xarxa com a jugador remot</h2>
+    <div class="hosts" id="hosts"><div class="empty">Cercant partides a la xarxa…</div></div>
+
+    <label class="row">Adreça manual <input type="text" id="addr" placeholder="192.168.1.20  o  192.168.1.20:8787" autocomplete="off" spellcheck="false"></label>
+    <label class="row">El meu nom <input type="text" id="name" maxlength="32" autocomplete="off"></label>
+    <label class="row"><input type="checkbox" id="padonly"> Només mando (sense vídeo: la partida es veu a la pantalla de l'amfitrió)</label>
+
+    <div class="actions">
+      <button class="join" id="join">Unir-me a la partida</button>
+      <button id="rescan">↻ Torna a cercar</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+
+  <label class="row skip"><input type="checkbox" id="skip"> No tornis a mostrar aquesta pantalla (s'obrirà xCloud directament; es pot tornar a veure des del menú «Pantalla d'inici»)</label>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const api = window.XcatStart;
+let selected = null;
+
+function setMsg(t) { $('msg').textContent = t || ''; }
+
+function renderHosts(list) {
+  const box = $('hosts');
+  box.textContent = '';
+  if (!list.length) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = 'No s\'ha trobat cap partida compartida. Escriu l\'adreça a mà o torna a cercar.';
+    box.appendChild(d);
+    return;
+  }
+  for (const h of list) {
+    const b = document.createElement('button');
+    b.className = 'host';
+    const left = document.createElement('span'); left.textContent = h.name;
+    const right = document.createElement('small'); right.textContent = `${h.ip}:${h.port} · ${h.hostOnline ? '🟢 en directe' : '⚪ sense partida'}`;
+    b.append(left, right);
+    b.onclick = () => {
+      selected = h;
+      document.querySelectorAll('.host').forEach(x => x.classList.remove('sel'));
+      b.classList.add('sel');
+      $('addr').value = '';
+      setMsg('');
+    };
+    box.appendChild(b);
+  }
+}
+
+async function scan() {
+  $('rescan').disabled = true;
+  $('hosts').innerHTML = '<div class="empty">Cercant partides a la xarxa…</div>';
+  selected = null;
+  try { renderHosts(await api.scan()); } catch (e) { renderHosts([]); }
+  $('rescan').disabled = false;
+}
+
+$('rescan').onclick = scan;
+$('addr').addEventListener('input', () => { selected = null; document.querySelectorAll('.host').forEach(x => x.classList.remove('sel')); });
+
+$('play').onclick = () => api.play($('skip').checked);
+
+$('join').onclick = async () => {
+  let ip, port;
+  const manual = $('addr').value.trim();
+  if (manual) {
+    const m = manual.replace(/^https?:\/\//, '').replace(/\/.*$/, '').match(/^([A-Za-z0-9.\-]+)(?::(\d{2,5}))?$/);
+    if (!m) { setMsg('Adreça no vàlida. Exemple: 192.168.1.20 o 192.168.1.20:8787'); return; }
+    ip = m[1]; port = m[2] ? parseInt(m[2], 10) : 8787;
+  } else if (selected) {
+    ip = selected.ip; port = selected.port;
+  } else {
+    setMsg('Tria una partida de la llista o escriu l\'adreça de l\'amfitrió.');
+    return;
+  }
+  setMsg('Connectant…');
+  const r = await api.join({ ip, port, padOnly: $('padonly').checked, name: $('name').value.trim() });
+  if (r && r.error) setMsg(r.error);
+};
+
+(async () => {
+  const prefs = await api.getPrefs();
+  $('name').value = prefs.deviceName || '';
+  $('padonly').checked = !!prefs.padOnly;
+  scan();
+})();
+</script>
+</body>
+</html>
