@@ -22,6 +22,19 @@ const ROOT = path.resolve(__dirname, '..');
 
 const RELAY_PORT_DEFAULT = 8787;
 const START_URL = process.env.XCAT_START_URL || 'https://www.xbox.com/play';
+
+// Rendiment: el relé recodifica la partida (1080p60) per a cada espectador. Sense GPU (llista de bloqueig, límits de
+// segon pla) Chromium cau al codificador per programari i la imatge baixa a ~25 fps. Cal fixar-ho abans de «ready».
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+if (process.platform === 'linux') {
+  // Sense això Chromium a Linux no codifica vídeo amb la gràfica
+  app.commandLine.appendSwitch('enable-features', 'VaapiVideoEncoder,VaapiVideoDecodeLinuxGL');
+}
 const ICON_PATH = path.join(__dirname, 'icon.png');
 
 let mainWindow = null;
@@ -405,6 +418,10 @@ function setupIpc() {
 if (process.env.XCAT_NO_GPU) app.disableHardwareAcceleration();
 
 app.whenReady().then(async () => {
+  try {
+    // Diagnòstic: si «video_encode» no diu «enabled», el relé codifica amb la CPU (vegeu chrome://gpu)
+    console.log('[desktop] Estat de la GPU:', JSON.stringify(app.getGPUFeatureStatus()));
+  } catch (e) {}
   // UA sense «Electron/x»: xbox.com no ha de veure un navegador desconegut
   session.defaultSession.setUserAgent(app.userAgentFallback.replace(/\s(Electron|xcloud-catala-desktop)\/\S+/g, ''));
   userScript = loadUserScript();

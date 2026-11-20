@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>xCloud Català</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
   :root {
     color-scheme: dark;
@@ -45,28 +45,35 @@
 
   /* ---------- Pantalla principal ---------- */
   main {
-    position: relative; z-index: 2; height: 100%;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: clamp(18px, 5vh, 46px); padding: 24px;
+    position: relative; z-index: 2; height: 100%; overflow-y: auto; overflow-x: hidden;
+    display: flex; flex-direction: column; align-items: center;
+    gap: clamp(14px, 4.5vh, 46px);
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   }
+  main > :first-child { margin-top: auto; }
+  main > :last-child { margin-bottom: auto; }
+  main::-webkit-scrollbar { display: none; }
   .brand { text-align: center; animation: rise .7s ease both; }
   .brand h1 {
-    margin: 0; font-size: clamp(30px, 5.2vw, 52px); font-weight: 800; letter-spacing: .5px;
+    margin: 0; font-size: clamp(26px, min(5.2vw, 8vh), 52px); font-weight: 800; letter-spacing: .5px;
     text-shadow: 0 4px 26px rgba(0,60,0,.65), 0 0 40px rgba(155,240,11,.35);
   }
   .brand h1 span { color: var(--g1); }
-  .brand p { margin: 6px 0 0; font-size: clamp(14px, 1.8vw, 18px); opacity: .85; }
+  .brand p { margin: 4px 0 0; font-size: clamp(13px, 1.8vw, 18px); opacity: .85; }
+  /* A Android el "no tornis a mostrar" no existeix (no hi ha menú per recuperar-lo) */
+  body.android .skip { display: none; }
 
   .choices {
-    display: flex; gap: clamp(26px, 7vw, 96px); align-items: flex-start; justify-content: center;
+    --size: clamp(104px, min(23vw, 34vh), 250px);
+    display: flex; gap: clamp(22px, 7vw, 96px); align-items: flex-start; justify-content: center;
   }
-  .choice { display: flex; flex-direction: column; align-items: center; gap: 16px; animation: rise .8s ease both; }
+  @media (orientation: portrait) { .choices { --size: clamp(120px, 38vw, 230px); gap: clamp(18px, 6vw, 60px); } }
+  .choice { display: flex; flex-direction: column; align-items: center; gap: 14px; width: var(--size); animation: rise .8s ease both; }
   .choice:nth-child(2) { animation-delay: .12s; }
-  .choice .label { text-align: center; font-size: clamp(16px, 2vw, 22px); font-weight: 700; text-shadow: 0 2px 12px rgba(0,40,0,.7); }
+  .choice .label { text-align: center; font-size: clamp(15px, 2vw, 22px); font-weight: 700; text-shadow: 0 2px 12px rgba(0,40,0,.7); }
   .choice .label small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; opacity: .8; }
 
   .orb {
-    --size: clamp(150px, 23vw, 250px);
     position: relative; width: var(--size); height: var(--size); padding: 0; border: 0; border-radius: 50%;
     cursor: pointer; color: inherit; display: grid; place-items: center;
     transition: transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .25s ease, filter .25s ease;
@@ -115,12 +122,13 @@
   @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 
   /* ---------- Panell de joc remot ---------- */
-  .panel { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; padding: 20px;
+  .panel { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center;
+    padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     background: rgba(0,18,4,.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
   .panel.open { display: flex; animation: fade .25s ease both; }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
   .card {
-    width: min(700px, 100%); max-height: calc(100vh - 40px); overflow: auto; border-radius: 26px; padding: 26px 28px 24px;
+    width: min(700px, 100%); max-height: 100%; overflow: auto; border-radius: 26px; padding: 22px 24px 20px;
     background: linear-gradient(160deg, rgba(20,60,26,.92), rgba(6,28,12,.94));
     border: 1px solid rgba(160,255,120,.28);
     box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 60px rgba(70,200,40,.18), inset 0 1px 0 rgba(255,255,255,.12);
@@ -300,12 +308,27 @@
 <script>
 const $ = id => document.getElementById(id);
 // Si es mostra fora de l'app (previsualització al navegador) no hi ha API: es fan servir valors d'exemple
-const api = window.XcatStart || {
+// Plataforma: app de PC (window.XcatStart), app d'Android (window.XcatAndroid) o previsualització al navegador
+function androidApi() {
+  let pending = null;
+  document.body.classList.add('android');
+  window.__xcatScanDone = (json) => {
+    const done = pending; pending = null;
+    try { done && done(JSON.parse(json)); } catch (e) { done && done([]); }
+  };
+  return {
+    scan: () => new Promise((resolve) => { pending = resolve; window.XcatAndroid.scan(); }),
+    join: async (o) => { window.XcatAndroid.join(o.ip, o.port, !!o.padOnly, o.name || ''); return { ok: true }; },
+    play: async () => { window.XcatAndroid.play(); },
+    getPrefs: async () => JSON.parse(window.XcatAndroid.getPrefs()),
+  };
+}
+const api = window.XcatStart || (window.XcatAndroid ? androidApi() : {
   scan: async () => [{ name: 'Sala (Android)', ip: '192.168.1.40', port: 8787, hostOnline: true }, { name: 'PC del menjador', ip: '192.168.1.22', port: 8787, hostOnline: false }],
   join: async () => ({ error: 'Previsualització: només funciona dins l\'app.' }),
   play: async () => {},
   getPrefs: async () => ({}),
-};
+});
 let selected = null;
 
 /* ================= Fons animat: ones verdes, raigs i partícules ================= */
@@ -314,16 +337,17 @@ let selected = null;
   let w = 0, h = 0, dpr = 1, raf = 0;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const waves = Array.from({ length: 7 }, (_, i) => ({
+  const lite = Math.min(innerWidth, innerHeight) < 600 || (navigator.hardwareConcurrency || 4) <= 4;
+  const waves = Array.from({ length: lite ? 4 : 7 }, (_, i) => ({
     y: .22 + i * .10, amp: 34 + i * 12, len: .0016 + i * .00035, speed: .22 + i * .07, phase: i * 1.9,
     thick: 120 + i * 26, color: i % 2 ? '130,255,60' : '60,220,90', alpha: .11 + (i % 3) * .035,
   }));
-  const orbs = Array.from({ length: 26 }, () => ({
+  const orbs = Array.from({ length: lite ? 12 : 26 }, () => ({
     x: Math.random(), y: Math.random(), r: 6 + Math.random() * 26, v: .006 + Math.random() * .02, d: Math.random() * 6.28, a: .10 + Math.random() * .22,
   }));
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    dpr = lite ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     w = innerWidth; h = innerHeight;
     c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -387,6 +411,8 @@ function closePanel() {
   $('remote').focus();
 }
 const panelOpen = () => $('panel').classList.contains('open');
+// Botó «enrere» d'Android: tanca el panell si és obert (retorna true); si no, l'app surt
+window.__xcatBack = () => { if (panelOpen()) { closePanel(); return true; } return false; };
 
 function renderHosts(list) {
   const box = $('hosts');

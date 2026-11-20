@@ -89,20 +89,26 @@ export class VirtualPad {
         return this.isVisible();
     }
 
-    /**
-     * Regla automàtica (si l'usuari no ha decidit res amb el botó): es mostra si està activat a les opcions, i
-     * s'amaga mentre hi ha un mòbil que comparteix el jugador 1 (en mode jugadors l'amfitrió segueix jugant). En desconnectar-se el mòbil, torna.
-     */
+    /** Es mostra si l'usuari l'ha activat, o si un espectador deixa l'amfitrió (mòbil/tauleta) sense comandament tàctil. */
     private shouldShow(): boolean {
+        // Decisió manual (botó de la barra del joc): té prioritat sobre la regla automàtica
         if (this.forced !== null) {
             return this.forced;
         }
 
-        if (this.adapter.hasSharedRemotes()) {
+        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED) || (VirtualPad.isTouchOnlyDevice() && this.adapter.hostNeedsPad());
+    }
+
+    /**
+     * Dispositiu on tocar la pantalla és l'única entrada (mòbil, tauleta). Un PC amb pantalla tàctil però amb
+     * ratolí o teclat NO compta: allà xCloud no té comandament tàctil i el mando digital només molestaria.
+     */
+    private static isTouchOnlyDevice(): boolean {
+        try {
+            return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
+        } catch (e) {
             return false;
         }
-
-        return !!getGlobalPref(GlobalPref.VIRTUAL_PAD_ENABLED);
     }
 
     private onRemotesChanged() {

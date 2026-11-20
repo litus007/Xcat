@@ -1,3 +1,5 @@
+import { t } from "@utils/translation";
+import { Toast } from "@utils/toast";
 import { WebGL2Player } from "./player/webgl2/webgl2-player";
 import { ScreenshotManager } from "@/utils/screenshot-manager";
 import { STATES } from "@/utils/global";
@@ -10,6 +12,7 @@ import { VideoPlayer } from "./player/video/video-player";
 import { StreamPlayerElement } from "./player/base-stream-player";
 import { WebGPUPlayer } from "./player/webgpu/webgpu-player";
 import type { StreamPlayerOptions } from "@/types/stream";
+import { isNewXcloudSite } from "@/utils/site";
 
 
 export class StreamPlayerManager {
@@ -30,6 +33,12 @@ export class StreamPlayerManager {
     }
 
     resizePlayer() {
+        // A play.xbox.com la mida i la posició del vídeo les gestiona la pàgina (i el comandament tàctil natiu en depèn):
+        // posar-hi estils en línia (width/height/objectFit/padding del pare) el descol·loca.
+        if (isNewXcloudSite()) {
+            return;
+        }
+
         const PREF_RATIO = getStreamPref(StreamPref.VIDEO_RATIO);
         const $video = this.$video;
         const isNativeTouchGame = STATES.currentStream.titleInfo?.details.hasNativeTouchSupport;
@@ -117,6 +126,12 @@ export class StreamPlayerManager {
     }
 
     switchPlayerType(type: StreamPlayerType, refreshPlayer: boolean = false) {
+        // A la web nova es manté sempre el <video> original: amagar-lo per dibuixar en un canvas propi li canvia la
+        // mida i el comandament tàctil natiu es calcula sobre un element invisible.
+        if (isNewXcloudSite()) {
+            type = StreamPlayerType.VIDEO;
+        }
+
         if (this.playerType !== type) {
             const videoClass = BX_FLAGS.DeviceInfo.deviceType === 'android-tv' ? 'bx-pixel' : 'bx-gone';
 
@@ -133,7 +148,9 @@ export class StreamPlayerManager {
                 } else {
                     this.canvasPlayer = new WebGL2Player(this.$video);
                 }
-                this.canvasPlayer.init();
+                // Si el renderitzador no es pot posar en marxa (p. ex. el WebView no crea el context WebGL2), es torna al
+                // vídeo normal: abans quedava amagat i l'emissió es veia negra o la pàgina d'xCloud fallava
+                this.canvasPlayer.init().catch(error => this.fallBackToVideo(error));
 
                 this.videoPlayer.clearFilters();
                 this.$video.classList.add(videoClass);
@@ -143,6 +160,19 @@ export class StreamPlayerManager {
         }
 
         refreshPlayer && this.refreshPlayer();
+    }
+
+    /** El renderitzador de canvas ha fallat: es mostra el vídeo normal amb els filtres CSS i es deixa constància. */
+    private fallBackToVideo(error: unknown) {
+        console.error('[xCloud Català] El renderitzador de canvas ha fallat; es torna al vídeo normal:', error);
+
+        const videoClass = BX_FLAGS.DeviceInfo.deviceType === 'android-tv' ? 'bx-pixel' : 'bx-gone';
+        this.cleanUpCanvasPlayer();
+        this.$video.classList.remove(videoClass);
+        this.playerType = StreamPlayerType.VIDEO;
+        this.refreshPlayer();
+
+        Toast.show(t('player-fallback'), '⚠️', { instant: true });
     }
 
     updateOptions(options: StreamPlayerOptions, refreshPlayer: boolean = false) {

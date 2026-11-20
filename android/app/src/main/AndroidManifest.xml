@@ -34,6 +34,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Pantalla d'inici nova (opcional) -->
+        <activity
+            android:name=".StartWebActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden" />
+
         <!-- xCloud / consola (amfitrió) -->
         <activity
             android:name=".MainActivity"

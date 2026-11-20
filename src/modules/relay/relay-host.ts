@@ -27,10 +27,10 @@ const RELAY_TOTAL_BITRATE = 12_000_000; // pressupost total cap als espectadors:
 const RELAY_TOTAL_BITRATE_SAME_RES = 16_000_000; // amb «igual que l'amfitrió» (p. ex. 1080p) cal més taxa de bits perquè no es vegi pixelat
 const RELAY_MIN_BITRATE = 3_000_000;
 const RUMBLE_MIN_GAP_MS = 30;           // màxim ~33 ordres de vibració per segon cap a cada espectador
-const ADAPT_INTERVAL_MS = 1500;        // cada quant es mira si el dispositiu que comparteix (o la xarxa) va just
+const ADAPT_INTERVAL_MS = 2500;        // cada quant es mira si el dispositiu que comparteix va just
 const ADAPT_STEPS = [1, 1.5, 2];        // multiplicadors extra de reducció de resolució (0 = cap)
-const ADAPT_BAD_TICKS = 2;              // mostrejos seguits «va just» (CPU, xarxa o pocs fotogrames) abans de baixar un graó
-const ADAPT_GOOD_TICKS = 20;            // mostrejos seguits bons abans de tornar a pujar un graó (evita pujar i baixar sense parar)
+const ADAPT_BAD_TICKS = 2;              // mostrejos seguits "limitat per CPU" abans de baixar un graó
+const ADAPT_GOOD_TICKS = 12;            // mostrejos seguits bons abans de tornar a pujar un graó
 const TRUSTED_KEY = 'BetterXcloud.RelayTrusted';
 const MAX_TRUSTED = 20;
 
@@ -48,6 +48,8 @@ type Peer = {
     goodTicks: number;
     rebuilds: number;
     disconnectTimer: number | null;
+    /** Última mostra del codificador d'aquest espectador (per al diagnòstic). */
+    stat?: { fps: number; height: number; encoder: string; reason: string };
 };
 
 type JoinRequest = { rid: number; name: string; deviceId: string; ip: string };
@@ -78,8 +80,11 @@ export class RelayHost {
     private viewers = new Map<number, { name: string; vsid: number; padOnly: boolean }>();
     private lastRebuild = new Map<number, number>();
     private source: RTCPeerConnection | null = null;   // connexió d'xCloud d'on surt el vídeo (fixada en començar)
+    /** true = el codificador és per maquinari (GPU); false = per programari (CPU); null = encara no es sap. */
+    private hwEncoder: boolean | null = null;
+    private hwCodecMime: string | null = null;
+    private encoderProbe: Promise<void> | null = null;
     private sourceHeight = 0;                          // alçada del vídeo de la partida (per calcular la reducció)
-    private sourceFps = 0;                             // fotogrames per segon de la partida (per detectar que un espectador en perd)
     private adaptTimer: number | null = null;
     private rumbleLast = new Map<number, { t: number; key: string }>();
     private info: { pin: string; urls: string[]; name?: string } | null = null;
@@ -91,7 +96,17 @@ export class RelayHost {
     private $prompt: HTMLElement | null = null;
     private readonly adapter = GamepadAdapter.getInstance();
 
+    /** Adreça que la política de seguretat (CSP) d'xbox.com ha bloquejat, si n'hi ha hagut cap. */
+    private cspBlocked: string | null = null;
+
     setup() {
+        // Si la pàgina bloqueja la connexió amb el relé, ho sabem i ho diem (un WebSocket no explica per què falla)
+        document.addEventListener?.('securitypolicyviolation', (e: any) => {
+            if (/^wss?:/i.test(e.blockedURI || '')) {
+                this.cspBlocked = e.blockedURI;
+            }
+        });
+
         BxEventBus.Stream.on('state.playing', () => this.start());
         BxEventBus.Stream.on('state.stopped', () => this.stop());
 
@@ -147,14 +162,60 @@ export class RelayHost {
             pin: this.info.pin,
             urls: this.info.urls,
             mode: String(getGlobalPref(GlobalPref.RELAY_VIEWER_MODE)),
-            viewers: [...this.viewers.entries()].map(([id, v]) => ({ id, name: v.name, padOnly: v.padOnly })),
+            viewers: [...this.viewers.entries()].map(([id, v]) => ({
+                id, name: v.name, padOnly: v.padOnly,
+                choice: String(this.adapter.getRemoteChoice(id)),
+                player: this.adapter.playerOf(id) ?? null,
+                active: this.adapter.isRemoteActive(id),
+            })),
+            encoder: this.hwEncoder === null ? '' : this.hwEncoder ? `GPU (${(this.hwCodecMime || '').replace('video/', '')})` : 'CPU',
             onKick: id => this.send({ type: 'kick', id }),
+            onSetPad: (id, choice) => {
+                this.adapter.setRemoteChoice(id, choice);
+                this.pushPadStates();
+                this.showPill(false, true);
+            },
+            onIdentify: id => this.send({ type: 'signal', to: id, data: { type: 'identify' } }),
             clip: ClipRecorder.isSupported() ? {
                 enabled: ClipRecorder.getInstance().isActive(),
                 save: () => ClipRecorder.getInstance().saveClip(),
                 seconds: () => ClipRecorder.getInstance().availableSeconds(),
             } : undefined,
         };
+    }
+
+    private padStateSent = new Map<number, string>();
+
+    /** «Jugador 1: PC · Jugador 2: Maria»: qui controla cada jugador (per mostrar-ho al visor i detectar mandos repetits). */
+    private playersOverview(): string[] {
+        const names: string[][] = [[], [], [], []];
+        this.viewers.forEach((v, id) => {
+            const player = this.adapter.playerOf(id);
+            player && names[player - 1]!.push(v.name || `Dispositiu ${id}`);
+        });
+        names[0]!.unshift('Amfitrió');
+        return names.map(list => list.join(' + '));
+    }
+
+    /** Diu a cada espectador quin jugador és (només quan canvia): així el visor mostra «Jugador 2» i es veu si hi ha un error. */
+    private pushPadStates(force = false) {
+        if (!this.active || !this.ws) {
+            return;
+        }
+
+        const players = this.playersOverview();
+        const mode = String(getGlobalPref(GlobalPref.RELAY_VIEWER_MODE));
+        this.viewers.forEach((_v, id) => {
+            const msg = { type: 'pad-state', choice: this.adapter.getRemoteChoice(id), player: this.adapter.playerOf(id) ?? null, mode, players };
+            const key = JSON.stringify(msg);
+            if (force || this.padStateSent.get(id) !== key) {
+                this.padStateSent.set(id, key);
+                this.send({ type: 'signal', to: id, data: msg });
+            }
+        });
+
+        // Els que ja no hi són
+        Array.from(this.padStateSent.keys()).forEach(id => !this.viewers.has(id) && this.padStateSent.delete(id));
     }
 
     /** Informa els espectadors de la partida en curs (el visor hi lliga els seus ajustos de mando). */
@@ -283,9 +344,12 @@ export class RelayHost {
         });
 
         ws.addEventListener('error', () => {
+            console.log('%c[xCloud Català]%c Relé', 'color:#4caf50;font-weight:bold', '', `error de connexió amb ${url}`);
             if (!this.warnedUnavailable) {
                 this.warnedUnavailable = true;
-                Toast.show(t('relay-unavailable'), '📡', { instant: true });
+                // A Android el relé va dins de l'app: no té sentit dir que s'executi al PC
+                const reason = this.cspBlocked ? t('relay-blocked-csp') : t(AppInterface ? 'relay-unavailable-app' : 'relay-unavailable');
+                Toast.show(`${reason} (${url})`, '📡', { instant: true });
             }
         });
 
@@ -407,6 +471,12 @@ export class RelayHost {
         }
 
         this.adapter.setRemoteInput(id, buttons, axes);
+
+        // El primer cop que parla (o mentre encara no té jugador), se li diu quin mando és sense esperar el batec de 2 s
+        const sent = this.padStateSent.get(id);
+        if (!sent || sent.includes('"player":null')) {
+            this.pushPadStates();
+        }
     }
 
     // ---------------------------------------------------------------- Aprovació d'espectadors (sense PIN)
@@ -559,6 +629,7 @@ export class RelayHost {
         }
 
         this.viewers.set(id, { name, vsid, padOnly: only });
+        this.padStateSent.delete(id);
 
         // Mateixa unió i la connexió va bé: no es fa res (el relé informa dues vegades en tornar el host)
         const existing = this.peers.get(id);
@@ -671,6 +742,7 @@ export class RelayHost {
             }
         });
 
+        this.probeEncoder();
         this.preferHardwareCodec(pc);
 
         try {
@@ -716,6 +788,7 @@ export class RelayHost {
         peer && this.closePeer(peer);
         this.peers.delete(id);
         this.viewers.delete(id);
+        this.padStateSent.delete(id);
         this.lastRebuild.delete(id);
         this.rumbleLast.delete(id);
         this.adapter.removeRemote(id);
@@ -725,6 +798,16 @@ export class RelayHost {
 
     private onSignal(from: number, data: any) {
         if (!data) {
+            return;
+        }
+
+        // L'espectador tria quin mando vol ser: «auto», jugador 1..4 o «none» (només mira)
+        if (data.type === 'pad-config') {
+            if (this.viewers.has(from)) {
+                this.adapter.setRemoteChoice(from, data.slot);
+                this.pushPadStates();
+                this.showPill(false, true);
+            }
             return;
         }
 
@@ -752,73 +835,6 @@ export class RelayHost {
         peer.queue = peer.queue.then(() => this.processSignal(peer, data)).catch(() => {});
     }
 
-    /**
-     * Fixa la taxa de bits inicial i mínima del codificador (paràmetres x-google-* de la descripció remota). Sense això
-     * el navegador comença a ~300 kbps i triga a pujar, i qualsevol petita pèrdua a la Wi-Fi el fa tornar a baix.
-     */
-    private tuneVideoSdp(sdp: string): string {
-        const startKbps = Math.min(Math.round((getGlobalPref(GlobalPref.RELAY_BITRATE) as number) * 1000), 8000);
-        const extra = `x-google-min-bitrate=${Math.min(2000, startKbps)};x-google-start-bitrate=${startKbps}`;
-        const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
-        const lines = sdp.split(/\r?\n/);
-
-        // Payload types dels còdecs de vídeo i quins ja tenen línia fmtp
-        const pts = new Set<string>();
-        const hasFmtp = new Set<string>();
-        let section = '';
-        for (const line of lines) {
-            if (line.startsWith('m=')) {
-                section = line.startsWith('m=video') ? 'video' : 'other';
-            }
-            if (section !== 'video') {
-                continue;
-            }
-
-            const codec = line.match(/^a=rtpmap:(\d+) (H264|VP8|VP9|AV1)\//i);
-            codec && pts.add(codec[1]!);
-        }
-
-        if (!pts.size) {
-            return sdp;
-        }
-
-        section = '';
-        for (const line of lines) {
-            if (line.startsWith('m=')) {
-                section = line.startsWith('m=video') ? 'video' : 'other';
-            }
-            const fmtp = section === 'video' && line.match(/^a=fmtp:(\d+) /);
-            fmtp && pts.has(fmtp[1]!) && hasFmtp.add(fmtp[1]!);
-        }
-
-        const out: string[] = [];
-        section = '';
-        for (const line of lines) {
-            if (line.startsWith('m=')) {
-                section = line.startsWith('m=video') ? 'video' : 'other';
-            }
-
-            if (section !== 'video') {
-                out.push(line);
-                continue;
-            }
-
-            const fmtp = line.match(/^a=fmtp:(\d+) /);
-            if (fmtp && pts.has(fmtp[1]!) && !line.includes('x-google-')) {
-                out.push(`${line};${extra}`);
-                continue;
-            }
-
-            out.push(line);
-            const rtpmap = line.match(/^a=rtpmap:(\d+) /);
-            if (rtpmap && pts.has(rtpmap[1]!) && !hasFmtp.has(rtpmap[1]!)) {
-                out.push(`a=fmtp:${rtpmap[1]} ${extra}`);
-            }
-        }
-
-        return out.join(eol);
-    }
-
     private async processSignal(peer: Peer, data: any) {
         // Senyal d'una connexió anterior (ja substituïda): s'ignora
         if (this.peers.get(peer.id) !== peer || (data.sid && data.sid !== peer.sid)) {
@@ -831,13 +847,7 @@ export class RelayHost {
                     return;
                 }
 
-                try {
-                    await peer.pc.setRemoteDescription({ type: 'answer', sdp: this.tuneVideoSdp(data.sdp) });
-                } catch (e) {
-                    // Si el navegador no accepta els paràmetres afegits, es fa servir la resposta original
-                    BxLogger.warning(this.LOG_TAG, 'SDP ajustat rebutjat, es fa servir l\'original', e);
-                    await peer.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
-                }
+                await peer.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
                 peer.hasRemoteDescription = true;
 
                 const pending = peer.pendingCandidates;
@@ -869,7 +879,6 @@ export class RelayHost {
             stats?.forEach((r: any) => {
                 if (r.type === 'inbound-rtp' && r.kind === 'video' && r.frameHeight) {
                     this.sourceHeight = r.frameHeight;
-                    this.sourceFps = r.framesPerSecond || this.sourceFps;
                 }
             });
         } catch (e) {}
@@ -882,10 +891,14 @@ export class RelayHost {
     }
 
     private scaleFor(peer: Peer): number {
-        // Sense límit d'alçada els espectadors comencen amb la resolució de l'amfitrió; l'adaptació automàtica
-        // (graons d'ADAPT_STEPS) la baixa només si el dispositiu o la xarxa van justos
         const maxHeight = this.maxHeight();
-        const base = maxHeight && this.sourceHeight ? Math.max(1, this.sourceHeight / maxHeight) : 1;
+
+        // Sense límit («igual que l'amfitrió») la base és 1, però l'adaptació per CPU continua baixant graons si cal
+        // Sense límit i amb codificador per programari: 720p. Recodificar 1080p60 amb la CPU no hi arriba i la imatge acabava
+        // baixant de resolució a cops (borrosa) o de fotogrames. Amb la GPU no hi ha límit.
+        const SOFTWARE_CAP = 720;
+        const limit = maxHeight || (this.hwEncoder === false ? SOFTWARE_CAP : 0);
+        const base = limit && this.sourceHeight ? Math.max(1, this.sourceHeight / limit) : 1;
         return Math.round(base * ADAPT_STEPS[peer.adaptStep]! * 100) / 100;
     }
 
@@ -912,13 +925,14 @@ export class RelayHost {
                 if (!params.encodings || !params.encodings.length) {
                     params.encodings = [{}];
                 }
-                const encoding = params.encodings[0] as any;
-                encoding.maxBitrate = maxBitrate;
-                encoding.scaleResolutionDownBy = Math.max(1, scale);
-                encoding.priority = 'high';
-                encoding.networkPriority = 'high';
-                // La fluïdesa va primer: si el dispositiu o la xarxa van justos, baixa la resolució i no els fotogrames
-                // (amb «maintain-resolution» els FPS s'ensorraven fins a ~20)
+                params.encodings[0]!.maxBitrate = maxBitrate;
+                params.encodings[0]!.scaleResolutionDownBy = Math.max(1, scale);
+                params.encodings[0]!.maxFramerate = 60;
+                (params.encodings[0] as any).priority = 'high';
+                (params.encodings[0] as any).networkPriority = 'high';
+                // Per jugar importa més la fluïdesa que els píxels: quan el codificador va just, ha de baixar la resolució,
+                // no els fotogrames. Abans, amb «igual que l'amfitrió», es feia servir 'maintain-resolution' i un PC que
+                // no aguantava recodificar 1080p60 acabava a ~25 fps.
                 (params as any).degradationPreference = 'maintain-framerate';
                 await sender.setParameters(params);
             } catch (e) {
@@ -932,7 +946,6 @@ export class RelayHost {
      * es baixa la resolució d'aquell espectador un graó; quan fa estona que va bé, es torna a pujar.
      */
     private adaptPeers() {
-        void this.refreshSourceHeight(); // manté al dia els fotogrames de la partida
         this.peers.forEach(peer => this.adaptPeer(peer));
     }
 
@@ -942,13 +955,17 @@ export class RelayHost {
         }
 
         let reason = 'none';
-        let outFps = 0;
         try {
             const stats = await peer.pc.getStats();
             stats.forEach((r: any) => {
                 if (r.type === 'outbound-rtp' && r.kind === 'video') {
                     reason = r.qualityLimitationReason || 'none';
-                    outFps = r.framesPerSecond || 0;
+                    peer.stat = {
+                        fps: Math.round(r.framesPerSecond || 0),
+                        height: r.frameHeight || 0,
+                        encoder: String(r.encoderImplementation || ''),
+                        reason,
+                    };
                 }
             });
         } catch (e) {
@@ -959,29 +976,28 @@ export class RelayHost {
             return;
         }
 
-        // Va just si el navegador ho diu (CPU o xarxa) o si codifica molt per sota dels fotogrames de la partida
-        const lowFps = this.sourceFps >= 50 && outFps > 0 && outFps < this.sourceFps * 0.8;
-        const struggling = reason === 'cpu' || reason === 'bandwidth' || lowFps;
-
-        if (struggling) {
+        if (reason === 'cpu') {
             peer.goodTicks = 0;
             peer.badTicks++;
             if (peer.badTicks >= ADAPT_BAD_TICKS && peer.adaptStep < ADAPT_STEPS.length - 1) {
                 peer.adaptStep++;
                 peer.badTicks = 0;
-                const why = reason !== 'none' ? reason : `${Math.round(outFps)} fps`;
-                console.log('%c[xCloud Català]%c Relé', 'color:#4caf50;font-weight:bold', '', `espectador ${peer.id}: va just (${why}), es baixa la resolució (graó ${peer.adaptStep})`);
+                BxLogger.info(this.LOG_TAG, `Espectador ${peer.id}: CPU justa, es baixa la resolució (graó ${peer.adaptStep})`);
                 this.applyBitrates();
             }
-        } else {
+        } else if (reason === 'none') {
             peer.badTicks = 0;
             peer.goodTicks++;
             if (peer.goodTicks >= ADAPT_GOOD_TICKS && peer.adaptStep > 0) {
                 peer.adaptStep--;
                 peer.goodTicks = 0;
-                console.log('%c[xCloud Català]%c Relé', 'color:#4caf50;font-weight:bold', '', `espectador ${peer.id}: va bé, es puja la resolució (graó ${peer.adaptStep})`);
+                BxLogger.info(this.LOG_TAG, `Espectador ${peer.id}: va bé, es puja la resolució (graó ${peer.adaptStep})`);
                 this.applyBitrates();
             }
+        } else {
+            // "bandwidth": ja ho gestiona l'estimació de xarxa del navegador
+            peer.badTicks = 0;
+            peer.goodTicks = 0;
         }
     }
 
@@ -989,6 +1005,51 @@ export class RelayHost {
      * El mòbil amfitrió recodifica el vídeo per a cada espectador. H.264 té codificador per maquinari a gairebé
      * tots els Android; VP8/VP9 es codifiquen per programari i saturen la CPU (la imatge va a batzegades).
      */
+    /**
+     * Mira quin còdec pot codificar per maquinari (GPU). Chromium ho diu amb `powerEfficient` de mediaCapabilities.
+     * Es fa una sola vegada; el resultat decideix l'ordre dels còdecs i si cal limitar la resolució.
+     */
+    private probeEncoder() {
+        if (this.encoderProbe) {
+            return;
+        }
+
+        this.encoderProbe = (async () => {
+            const mc = (navigator as any).mediaCapabilities;
+            if (!mc?.encodingInfo) {
+                return;
+            }
+
+            const candidates: Array<[string, string]> = [
+                ['video/H264', 'video/H264;profile-level-id=42e01f;packetization-mode=1'],
+                ['video/VP9', 'video/VP9;profile-id=0'],
+                ['video/VP8', 'video/VP8'],
+                ['video/AV1', 'video/AV1'],
+            ];
+
+            let supportedAny = false;
+            for (const [mime, contentType] of candidates) {
+                try {
+                    const info = await mc.encodingInfo({ type: 'webrtc', video: { contentType, width: 1920, height: 1080, bitrate: 10_000_000, framerate: 60 } });
+                    supportedAny = supportedAny || !!info.supported;
+                    if (info.supported && info.powerEfficient) {
+                        this.hwEncoder = true;
+                        this.hwCodecMime = mime;
+                        break;
+                    }
+                } catch (e) {}
+            }
+
+            if (this.hwEncoder === null && supportedAny) {
+                this.hwEncoder = false;
+            }
+
+            console.log('%c[xCloud Català]%c Codificador del relé:', 'color:#4caf50;font-weight:bold', '', this.hwEncoder === null ? 'desconegut' : this.hwEncoder ? `GPU (${this.hwCodecMime})` : 'CPU (programari)');
+            this.applyBitrates();
+            this.showPill(false, true);
+        })().catch(() => {});
+    }
+
     private preferHardwareCodec(pc: RTCPeerConnection) {
         try {
             const caps = RTCRtpSender.getCapabilities('video');
@@ -996,21 +1057,23 @@ export class RelayHost {
                 return;
             }
 
-            const isH264 = (c: RTCRtpCodec) => c.mimeType.toLowerCase() === 'video/h264';
+            // Primer el còdec que la GPU sap codificar (si se sap); si no, H.264 (és el que més PC/mòbils fan per maquinari)
+            const first = (this.hwCodecMime ?? 'video/H264').toLowerCase();
+            const isFirst = (c: RTCRtpCodec) => c.mimeType.toLowerCase() === first;
             const rank = (c: RTCRtpCodec) => (c.sdpFmtpLine?.includes('packetization-mode=1') ? 2 : 0) + (c.sdpFmtpLine?.includes('profile-level-id=42') ? 1 : 0);
-            const h264 = caps.codecs.filter(isH264).sort((a, b) => rank(b) - rank(a));
-            if (!h264.length) {
+            const preferred = caps.codecs.filter(isFirst).sort((a, b) => rank(b) - rank(a));
+            if (!preferred.length) {
                 return;
             }
 
-            const others = caps.codecs.filter(c => !isH264(c));
+            const others = caps.codecs.filter(c => !isFirst(c));
             for (const transceiver of pc.getTransceivers()) {
                 if (transceiver.sender.track?.kind === 'video') {
-                    transceiver.setCodecPreferences([...h264, ...others]);
+                    transceiver.setCodecPreferences([...preferred, ...others]);
                 }
             }
         } catch (e) {
-            BxLogger.warning(this.LOG_TAG, 'No es pot preferir H.264', e);
+            BxLogger.warning(this.LOG_TAG, 'No es pot preferir el còdec per maquinari', e);
         }
     }
 
@@ -1025,7 +1088,28 @@ export class RelayHost {
     private startDiagnostics() {
         this.diagTimer && window.clearInterval(this.diagTimer);
         // Mentre hi hagi espectadors, la píndola mostra quants mandos envien dades (útil per diagnosticar)
-        this.diagTimer = window.setInterval(() => this.peers.size && this.$pill && this.showPill(false, true), 2000);
+        this.diagTimer = window.setInterval(() => {
+            this.pushPadStates();
+            this.peers.size && this.$pill && this.showPill(false, true);
+        }, 2000);
+    }
+
+    /** «🎞 720p 60 fps · MediaFoundation»: el pitjor dels espectadors. Diu a l'instant si el codificador va just (limitat per CPU). */
+    private encoderSummary(): string {
+        let worst: Peer['stat'] | undefined;
+        this.peers.forEach(peer => {
+            if (peer.stat && peer.stat.height && (!worst || peer.stat.fps < worst.fps)) {
+                worst = peer.stat;
+            }
+        });
+
+        if (!worst) {
+            return '';
+        }
+
+        const engine = this.hwEncoder === true ? ' · GPU' : this.hwEncoder === false ? ' · CPU' : '';
+        const limited = worst.reason === 'cpu' ? ' ⚠ CPU' : worst.reason === 'bandwidth' ? ' ⚠ xarxa' : '';
+        return ` · 🎞 ${worst.height}p ${worst.fps} fps${engine}${worst.encoder ? ' · ' + worst.encoder : ''}${limited}`;
     }
 
     private activeRemotePads(): number {
@@ -1048,7 +1132,7 @@ export class RelayHost {
 
         const url = this.info.urls[0] ?? '';
         const viewers = this.viewers.size ? ` · ${t('relay-viewers', { count: this.viewers.size })} · ${t('relay-diag-input', { count: this.activeRemotePads() })}` : '';
-        this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers} · 📡 QR`;
+        this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers}${this.encoderSummary()} · 📡 QR`;
         this.$pill.classList.remove('bx-gone');
         RelayPanel.refresh();
 

@@ -40,6 +40,9 @@ class ViewerActivity : AppCompatActivity() {
     private lateinit var padOnlyBox: CheckBox
     private var webView: WebView? = null
     @Volatile private var scanning = false
+    /** true si s'ha obert des de la pantalla d'inici (que ja fa la cerca i l'elecció): en sortir, es torna allà. */
+    private var directJoin = false
+    private var deviceName: String? = null
     private val wifiKeeper by lazy { WifiKeeper(this) }
 
     private val assetLoader by lazy {
@@ -53,7 +56,16 @@ class ViewerActivity : AppCompatActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#111111")) }
         setContentView(root)
         buildList()
-        scan()
+
+        val ip = intent.getStringExtra("ip")
+        if (ip != null) {
+            directJoin = true
+            deviceName = intent.getStringExtra("name")
+            padOnlyBox.isChecked = intent.getBooleanExtra("padonly", false)
+            join(ip, intent.getIntExtra("port", 8787))
+        } else {
+            scan()
+        }
     }
 
     // ---------------------------------------------------------------- Llista de partides
@@ -174,7 +186,7 @@ class ViewerActivity : AppCompatActivity() {
             .appendQueryParameter("host", "$ip:$port")
             .appendQueryParameter("auto", "1")
             .appendQueryParameter("padonly", if (padOnlyBox.isChecked) "1" else "0")
-            .appendQueryParameter("name", Build.MODEL ?: "Android")
+            .appendQueryParameter("name", deviceName ?: Build.MODEL ?: "Android")
             .build().toString()
 
         listScreen.visibility = android.view.View.GONE
@@ -189,6 +201,10 @@ class ViewerActivity : AppCompatActivity() {
     }
 
     private fun leaveViewer() {
+        if (directJoin) {
+            finish() // torna a la pantalla d'inici
+            return
+        }
         webView?.let {
             root.removeView(it)
             it.destroy()

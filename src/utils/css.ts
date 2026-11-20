@@ -1,14 +1,67 @@
 import { CE } from "@utils/html";
 import { compressCss, isLiteVersion, renderStylus } from "@macros/build" with { type: "macro" };
+import { isNewXcloudSite } from "./site";
 import { BlockFeature, UiSection, UiTheme } from "@/enums/pref-values";
 import { GlobalPref } from "@/enums/pref-keys";
 import { getGlobalPref } from "./pref-utils";
 import { containsAll } from "./utils";
 
 
+/**
+ * Treu del CSS les regles del flux de joc de la web CLÀSSICA (#game-stream, contenidor del vídeo...). A play.xbox.com el
+ * comandament tàctil natiu (Babylon) es col·loca segons la mida del vídeo i del canvas, i regles com
+ * `#game-stream video { position: absolute; margin: auto }` el descol·loquen. El CSS ve compactat (selector{regles}),
+ * així que n'hi ha prou amb recórrer els blocs comptant claus; els @media/@supports es filtren per dins.
+ */
+export function stripClassicStreamCss(css: string): string {
+    const isClassicStream = (selector: string) => /#game-stream|media-container/.test(selector);
+
+    const filter = (input: string): string => {
+        let out = '';
+        let i = 0;
+        while (i < input.length) {
+            const open = input.indexOf('{', i);
+            if (open === -1) {
+                out += input.slice(i);
+                break;
+            }
+
+            // Cerca la clau de tancament que correspon
+            let depth = 1;
+            let j = open + 1;
+            while (j < input.length && depth > 0) {
+                const ch = input[j];
+                ch === '{' ? depth++ : ch === '}' && depth--;
+                j++;
+            }
+
+            const prelude = input.slice(i, open);
+            const body = input.slice(open + 1, j - 1);
+
+            if (prelude.trimStart().startsWith('@')) {
+                // @keyframes i @font-face es conserven tal qual; @media/@supports es filtren per dins
+                out += /^\s*@(media|supports)/.test(prelude) ? prelude + '{' + filter(body) + '}' : input.slice(i, j);
+            } else if (!isClassicStream(prelude)) {
+                out += input.slice(i, j);
+            }
+
+            i = j;
+        }
+
+        return out;
+    };
+
+    return filter(css);
+}
+
+
 export function addCss() {
     const STYLUS_CSS = renderStylus() as unknown as string;
     let css = STYLUS_CSS;
+    if (isNewXcloudSite()) {
+        // A la web nova no es posen les regles del flux de joc de la clàssica (vegeu stripClassicStreamCss)
+        css = stripClassicStreamCss(css);
+    }
 
     const PREF_HIDE_SECTIONS = getGlobalPref(GlobalPref.UI_HIDE_SECTIONS);
     const selectorToHide = [];

@@ -57,6 +57,9 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
+        // Permet inspeccionar la pàgina des de l'ordinador (chrome://inspect) per veure la consola real de l'app
+        WebView.setWebContentsDebuggingEnabled(true)
+
         webView = WebView(this)
         setContentView(webView)
         hideSystemBars()
@@ -137,10 +140,27 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) webView.loadUrl(url) else webView.restoreState(savedInstanceState)
     }
 
-    private fun loadUserScript(): String? = try {
-        assets.open("xcloud-catala.user.js").bufferedReader().use { it.readText() }
-    } catch (e: Exception) {
-        null
+    /**
+     * L'script de l'APK (assets/xcloud-catala.user.js). Per fer proves sense recompilar l'APK, si existeix
+     * `Android/data/cat.xcloud/files/xcloud-catala.user.js` (carpeta de l'app, visible des de l'explorador de fitxers
+     * o per USB) té prioritat i s'avisa amb un missatge.
+     */
+    private fun loadUserScript(): String? {
+        try {
+            val external = java.io.File(getExternalFilesDir(null), "xcloud-catala.user.js")
+            if (external.isFile && external.length() > 0) {
+                Toast.makeText(this, "Script extern carregat (" + external.length() / 1024 + " KB)", Toast.LENGTH_LONG).show()
+                return external.readText()
+            }
+        } catch (e: Exception) {
+            // si no es pot llegir, es fa servir el de l'APK
+        }
+
+        return try {
+            assets.open("xcloud-catala.user.js").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

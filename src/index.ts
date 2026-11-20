@@ -62,6 +62,22 @@ SettingsManager.getInstance();
 
 // Línia de diagnòstic (sempre visible a la consola): confirma que l'script s'ha executat i a quina pàgina
 console.info(`[xCloud Català] v${SCRIPT_VERSION} carregat a ${window.location.href} (readyState=${document.readyState})`);
+
+/** A Android (sense consola a mà): diu quina versió s'executa i quina mida de pàgina veu, per diagnosticar problemes de pantalla. */
+function showAndroidDiagnostic(when: string) {
+    try {
+        const vv = window.visualViewport;
+        Toast.show(
+            `xCloud Català ${SCRIPT_VERSION} · ${when}`,
+            `${window.location.hostname} · pàgina ${window.innerWidth}×${window.innerHeight}` + (vv ? ` · visor ${Math.round(vv.width)}×${Math.round(vv.height)}` : '') + ` · pantalla ${screen.width}×${screen.height} · dpr ${window.devicePixelRatio}`,
+            { instant: true },
+        );
+    } catch (e) {}
+}
+
+if (AppInterface) {
+    window.setTimeout(() => showAndroidDiagnostic('inici'), 5000);
+}
 (window as any).XCAT = { version: SCRIPT_VERSION, newSite: isNewXcloudSite() };
 if (skipModule('all')) {
     console.info('[xCloud Català] desactivat (localStorage["xcat.skip"] conté "all")');
@@ -280,6 +296,7 @@ BxEventBus.Stream.on('state.starting', () => {
 });
 
 BxEventBus.Stream.on('state.playing', payload => {
+    AppInterface && window.setTimeout(() => showAndroidDiagnostic('partida'), 2500);
     if (isFullVersion()) {
         window.BX_STREAM_SETTINGS = StreamSettings.settings;
         StreamSettings.refreshAllSettings();

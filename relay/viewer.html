@@ -27,6 +27,8 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 #bar button { padding: 8px 12px; }
 #note { position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); font-size: 12px; opacity: .8; text-align: center; z-index: 8; pointer-events: none; }
 .hidden { display: none !important; }
+#pbadge { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); z-index: 9; background: #000a; border: 1px solid #fff5; border-radius: 14px; padding: 3px 10px; font: 700 13px system-ui, sans-serif; pointer-events: none; }
+#ident { position: fixed; inset: 0; z-index: 30; background: #107c10ee; display: flex; align-items: center; justify-content: center; text-align: center; font: 700 28px system-ui, sans-serif; padding: 20px; }
 
 /* Mando tàctil: la unitat --k és 1vmin en horitzontal; en vertical es redueix perquè els dos pals i els botons no se solapin */
 :root { --k0: 1vmin; --k: var(--k0); }
@@ -89,6 +91,7 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 <div id="note" class="hidden"></div>
 <div id="padLabel" class="hidden">🎮 Mode mando</div>
 <div id="hud" class="hidden"></div>
+<div id="pbadge" class="hidden"></div>
 <div id="cfg" class="hidden"><div class="card"></div></div>
 <div id="pad" class="hidden"></div>
 
@@ -186,7 +189,7 @@ function onMessage(m) {
       if (padOnly) setStatus(m.hostOnline ? 'Connectat com a mando · si tens un mando Bluetooth, prem-hi un botó' : 'Connectat · esperant que l\'amfitrió iniciï la partida…');
       else if (!pc) setStatus(m.hostOnline ? 'Connectat · esperant el vídeo…' : 'Connectat · esperant que l\'amfitrió iniciï la partida…', true);
       else setStatus('Reconnectat');
-      checkGamepadSupport();
+      checkGamepadSupport(); sendPadConfig(); renderPadBadge();
       break;
     case 'waiting': setStatus('⏳ Esperant que l\'amfitrió t\'accepti… (mira la pantalla de la partida)', true); break;
     case 'signal': onSignal(m.data); break;
@@ -196,8 +199,8 @@ function onMessage(m) {
       if ((m.title || '') !== gameTitle) { gameTitle = m.title || ''; loadCfg(); applyCfg(); }
       break;
     // La connexió de vídeo és directa: si només cau el relé no es toca, per no perdre la imatge
-    case 'host-offline': hostOnline = false; setStatus('Reconnectant amb l\'amfitrió…', true); break;
-    case 'host-online': hostOnline = true; joinedAt = Date.now(); setStatus('L\'amfitrió és de nou en línia…'); break;
+    case 'host-offline': hostOnline = false; padState = null; renderPadBadge(); setStatus('Reconnectant amb l\'amfitrió…', true); break;
+    case 'host-online': hostOnline = true; joinedAt = Date.now(); setStatus('L\'amfitrió és de nou en línia…'); sendPadConfig(); break;
     case 'error': {
       // Si ja estàvem dins, "no hi ha amfitrió" o "massa sol·licituds" són temporals (p. ex. l'amfitrió reinicia la partida): es reintenta
       if (myId && (m.reason === 'no-host' || m.reason === 'busy')) { setStatus('Esperant l\'amfitrió…', true); return; }
@@ -210,7 +213,11 @@ function onMessage(m) {
 }
 
 // Els missatges de senyalització es processen en ordre: un candidat no pot passar al davant de l'oferta
-function onSignal(d) { sigQueue = sigQueue.then(() => handleSignal(d)).catch(e => console.warn('signal', e)); }
+function onSignal(d) {
+  if (d && d.type === 'pad-state') return onPadState(d);
+  if (d && d.type === 'identify') return identify();
+  sigQueue = sigQueue.then(() => handleSignal(d)).catch(e => console.warn('signal', e));
+}
 
 async function handleSignal(d) {
   if (d.sdp) {
@@ -359,6 +366,37 @@ addEventListener('gamepaddisconnected', () => {
   if (padOnly && joined && !padManual && !hasPhysicalPad()) { touchPadOn = true; applyPadVisibility(); setStatus('🎮 Mando físic desconnectat · mando tàctil activat'); }
   else updatePadLabel();
 });
+// Quin mando sóc: «auto», un jugador (1..4) o «none» (només mira). Es desa al dispositiu i es torna a enviar en cada connexió.
+let slotChoice = (() => { try { return localStorage.getItem('xcc.slot') || 'auto'; } catch (_) { return 'auto'; } })();
+let padState = null;   // el que diu l'amfitrió: { choice, player, players[], mode }
+function sendPadConfig() {
+  if (joined && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'signal', data: { type: 'pad-config', slot: slotChoice } }));
+}
+function setSlotChoice(v) {
+  slotChoice = v; try { localStorage.setItem('xcc.slot', v); } catch (_) {}
+  sendPadConfig();
+}
+function slotText(st) {
+  if (!st) return 'Esperant l\'amfitrió…';
+  if (st.player === 0) return '👁 Només mira (no controles cap jugador)';
+  if (st.player === null || st.player === undefined) return 'Encara no s\'ha assignat';
+  return `Ets el jugador ${st.player}` + (st.choice === 'auto' ? ' (automàtic)' : ' (triat per tu)');
+}
+function renderPadBadge() {
+  const b = $('pbadge');
+  if (!joined || !padState) { b.classList.add('hidden'); return; }
+  b.textContent = padState.player === 0 ? '👁 Mira' : padState.player ? 'J' + padState.player + (padState.choice === 'auto' ? ' · auto' : '') : '…';
+  b.classList.remove('hidden');
+  const info = $('slotInfo');
+  if (info) info.textContent = slotText(padState) + (padState.players?.some(Boolean) ? '\n' + padState.players.map((w, i) => `Jugador ${i + 1}: ${w || '—'}`).join('  ·  ') : '');
+}
+function onPadState(d) { padState = d; renderPadBadge(); }
+function identify() {
+  try { navigator.vibrate?.([250, 120, 250, 120, 500]); } catch (_) {}
+  document.getElementById('ident')?.remove();
+  const o = document.createElement('div'); o.id = 'ident'; o.textContent = '📳 Aquest és el dispositiu «' + (name || defaultName()) + '»' + (padState?.player ? ' · jugador ' + padState.player : '');
+  document.body.appendChild(o); setTimeout(() => o.remove(), 3500);
+}
 let last = new Uint8Array(FRAME), lastSent = 0;
 
 function readPhysical() {
@@ -374,12 +412,13 @@ function readPhysical() {
 }
 
 function buildFrame() {
-  const p = readPhysical(), mv = motionAxes(p);
+  const p = cfg.srcPhysical === false ? { b: new Array(17).fill(0), a: [0, 0, 0, 0], found: false } : readPhysical(), mv = motionAxes(p);
+  const T = cfg.srcTouch === false ? { b: new Array(17).fill(0), a: [0, 0, 0, 0] } : touch, K = cfg.srcKeys === false ? { b: new Array(17).fill(0), a: [0, 0, 0, 0] } : keys;
   const f = new Uint8Array(FRAME), dv = new DataView(f.buffer);
   f[0] = 1;
-  for (let i = 0; i < 17; i++) f[1 + i] = Math.round(Math.max(p.b[i], touch.b[i], keys.b[i]) * 255);
+  for (let i = 0; i < 17; i++) f[1 + i] = Math.round(Math.max(p.b[i], T.b[i], K.b[i]) * 255);
   for (let i = 0; i < 4; i++) {
-    let v = [p.a[i], touch.a[i], keys.a[i], mv[i]].reduce((m, x) => Math.abs(x) > Math.abs(m) ? x : m, 0);
+    let v = [p.a[i], T.a[i], K.a[i], mv[i]].reduce((m, x) => Math.abs(x) > Math.abs(m) ? x : m, 0);
     if (Math.abs(v) < 0.05) v = 0;
     dv.setInt16(18 + i * 2, Math.round(Math.max(-1, Math.min(1, v)) * 32767));
   }
@@ -431,6 +470,7 @@ const CFG_DEFAULTS = {
   tilt: false, tiltRange: 35, invTilt: false,
   preset: 'standard', scale: 1, opacity: 1, mirror: false, latch: {},
   hud: false, autoBuffer: true,
+  srcPhysical: true, srcTouch: true, srcKeys: true,   // fonts d'entrada d'aquest dispositiu (per evitar senyals repetides)
 };
 let gameTitle = '', perGame = false, cfg = { ...CFG_DEFAULTS };
 const loadJson = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; } };
@@ -596,10 +636,11 @@ setInterval(async () => {
   });
   if (!ib) return;
   const cur = { jbd: ib.jitterBufferDelay || 0, jbe: ib.jitterBufferEmittedCount || 0, dt: ib.totalDecodeTime || 0, fd: ib.framesDecoded || 0, drop: ib.framesDropped || 0, freeze: ib.freezeCount || 0 };
+  let codec = ''; if (ib.codecId) st.forEach(r => { if (r.id === ib.codecId) codec = String(r.mimeType || '').replace('video/', ''); });
   if (prevStats) {
     const dj = cur.jbe - prevStats.jbe, df = cur.fd - prevStats.fd;
     const jb = dj > 0 ? (cur.jbd - prevStats.jbd) / dj * 1000 : 0, dec = df > 0 ? (cur.dt - prevStats.dt) / df * 1000 : 0, net = pair * 500;
-    vstats = { jb, dec, net, total: jb + dec + net, fps: ib.framesPerSecond || 0 };
+    vstats = { jb, dec, net, total: jb + dec + net, fps: ib.framesPerSecond || 0, w: ib.frameWidth || 0, h: ib.frameHeight || 0, codec, decoder: String(ib.decoderImplementation || ''), drop: cur.drop };
     autoBuffer((cur.drop - prevStats.drop) + (cur.freeze - prevStats.freeze));
   }
   prevStats = cur;
@@ -608,7 +649,7 @@ function renderHud() {
   const hud = $('hud'); hud.classList.toggle('hidden', !cfg.hud || !joined);
   if (!cfg.hud || !joined) return;
   let t = `Entrada  ${rtt ? Math.round(rtt) + ' ms (anada i tornada)' : '…'}`;
-  if (!padOnly) t += vstats ? `\nVídeo    ≈ ${Math.round(vstats.total)} ms (xarxa ${Math.round(vstats.net)} + buffer ${Math.round(vstats.jb)} + descod. ${Math.round(vstats.dec)})\nImatge   ${Math.round(vstats.fps)} fps · buffer ${bufTarget} ms${cfg.autoBuffer ? ' (auto)' : ''}` : '\nVídeo    …';
+  if (!padOnly) t += vstats ? `\nVídeo    ≈ ${Math.round(vstats.total)} ms (xarxa ${Math.round(vstats.net)} + buffer ${Math.round(vstats.jb)} + descod. ${Math.round(vstats.dec)})\nImatge   ${Math.round(vstats.fps)} fps · buffer ${bufTarget} ms${cfg.autoBuffer ? ' (auto)' : ''}\nFont     ${vstats.w}×${vstats.h} ${vstats.codec}${vstats.decoder ? ' · ' + vstats.decoder : ''}${vstats.drop ? ' · perdudes ' + vstats.drop : ''}` : '\nVídeo    …';
   hud.textContent = t;
 }
 setInterval(renderHud, 500);
@@ -628,6 +669,19 @@ function renderCfg() {
   const range = (k, min, max, step, after) => { const i = el('input'); i.type = 'range'; i.min = min; i.max = max; i.step = step; i.value = cfg[k]; i.oninput = () => set(k, +i.value, after); return i; };
 
   const top = el('h2', '', '⚙ Ajustos' + (gameTitle ? ' · ' + gameTitle : '')); top.style.marginTop = '0'; card.appendChild(top);
+
+  section('🎮 Quin mando sóc?');
+  const sl = el('select'); [['auto', 'Automàtic'], ['1', 'Jugador 1'], ['2', 'Jugador 2'], ['3', 'Jugador 3'], ['4', 'Jugador 4'], ['none', 'Només mirar']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; sl.appendChild(o); });
+  sl.value = slotChoice; sl.onchange = () => { setSlotChoice(sl.value); renderPadBadge(); };
+  row('Jugador d\'aquest dispositiu', 'Automàtic: l\'amfitrió t\'assigna el primer jugador lliure. Si dos dispositius volen el mateix jugador, comparteixen el mando (el que premi el botó l\'activa).', sl);
+  const si = el('div', 'help'); si.id = 'slotInfo'; si.style.whiteSpace = 'pre-line'; card.appendChild(si); renderPadBadge();
+  row('Fonts que envia aquest dispositiu', 'Si aquest dispositiu repeteix ordres (p. ex. té un mando Bluetooth que també està connectat a un altre dispositiu), desmarca la font que sobra.', el('span'));
+  const chips2 = el('div', 'chips');
+  [['srcPhysical', '🎮 Mando físic'], ['srcTouch', '👆 Tàctil'], ['srcKeys', '⌨ Teclat']].forEach(([k, label]) => {
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = cfg[k] !== false;
+    c.onchange = () => { cfg[k] = c.checked; saveCfg(); }; l.append(c, label); chips2.appendChild(l);
+  });
+  card.appendChild(chips2);
 
   section('📳 Vibració');
   row('Vibració del joc', 'Quan el joc fa vibrar el mando, vibra el teu dispositiu (o el teu mando físic, si n\'hi ha un de connectat). Els mòbils només vibren tot/res; la intensitat s\'imita amb polsos curts.', check('vibrate'));

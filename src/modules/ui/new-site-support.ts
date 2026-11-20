@@ -2,6 +2,7 @@ import { CE } from "@utils/html";
 import { BxLogger } from "@utils/bx-logger";
 import { addCss } from "@utils/css";
 import { STATES } from "@utils/global";
+import { BxEventBus } from "@utils/bx-event-bus";
 import { skipModule } from "@utils/site";
 import { SettingsDialog } from "@modules/ui/dialog/settings-dialog";
 
@@ -19,6 +20,9 @@ import { SettingsDialog } from "@modules/ui/dialog/settings-dialog";
 export class NewSiteSupport {
     private static readonly LOG_TAG = 'NewSiteSupport';
     private static readonly HYDRATION_WAIT_MS = 4000;
+    /** Moments (ms després de començar la partida) en què s'avisa la pàgina que la mida ha canviat. */
+    private static readonly RELAYOUT_AT_MS = [300, 1200, 3000, 6000];
+    private static relayoutTimers: number[] = [];
 
     static setup() {
         BxLogger.warning(NewSiteSupport.LOG_TAG, 'play.xbox.com: suport experimental (sense parches del codi del joc)');
@@ -27,12 +31,39 @@ export class NewSiteSupport {
         // ho decidia xbcUser (que a la nova no existeix): només es veien 3-4 opcions. Aquí només s'hi entra amb sessió.
         STATES.isSignedIn = true;
 
+        // El comandament tàctil natiu de la web nova es dibuixa amb la mida que té la pàgina en el moment d'entrar a la
+        // partida (a Android, amb les barres del sistema i el visor encara canviant). Si després la mida es corregeix
+        // sense cap esdeveniment, el comandament queda desplaçat (només es recol·loca en obrir i tancar el seu editor).
+        // Es reenvia «resize» uns instants després perquè es torni a calcular sol.
+        BxEventBus.Stream.on('state.playing', () => NewSiteSupport.relayout());
+        BxEventBus.Stream.on('state.stopped', () => NewSiteSupport.cancelRelayout());
+        window.addEventListener('orientationchange', () => window.setTimeout(NewSiteSupport.fireResize, 400));
+        (window as any).XCAT && ((window as any).XCAT.relayout = () => NewSiteSupport.relayout());
+
         const run = () => window.setTimeout(NewSiteSupport.injectUi, NewSiteSupport.HYDRATION_WAIT_MS);
         if (document.readyState === 'complete') {
             run();
         } else {
             window.addEventListener('load', run, { once: true });
         }
+    }
+
+    private static fireResize() {
+        window.dispatchEvent(new Event('resize'));
+        try {
+            window.visualViewport?.dispatchEvent(new Event('resize'));
+        } catch (e) {}
+    }
+
+    private static cancelRelayout() {
+        NewSiteSupport.relayoutTimers.forEach(id => window.clearTimeout(id));
+        NewSiteSupport.relayoutTimers = [];
+    }
+
+    /** Fa que la pàgina torni a calcular la posició dels seus controls. També es pot cridar des de la consola: XCAT.relayout() */
+    static relayout() {
+        NewSiteSupport.cancelRelayout();
+        NewSiteSupport.relayoutTimers = NewSiteSupport.RELAYOUT_AT_MS.map(ms => window.setTimeout(NewSiteSupport.fireResize, ms));
     }
 
     private static injectUi() {

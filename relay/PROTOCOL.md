@@ -53,7 +53,14 @@ L'espectador pot demanar una connexió de vídeo nova enviant `signal {data:{typ
 Si un `deviceId` torna a entrar mentre el relé encara té viva una sessió anterior (Wi-Fi caigut, pestanya congelada), la sessió antiga se substitueix: l'espectador antic rep `error: replaced`, l'amfitrió rep `viewer-left` i després `viewer-joined` amb un `vsid` nou, i l'identificador es reutilitza. Així no queden jugadors ni mandos repetits.
 
 ## Ranures dels mandos (mode «un jugador per espectador»)
-La ranura 0 (jugador 1 de la consola) és sempre de l'amfitrió. Els espectadors ocupen les ranures 1, 2 i 3.
+La ranura 0 (jugador 1 de la consola) és sempre de l'amfitrió. En «auto», els espectadors ocupen les ranures 1, 2 i 3; cadascú pot triar-ne una altra (vegeu `pad-config`).
+
+## Quin mando és cada dispositiu (`pad-config`, `pad-state`, `identify`)
+Tot viatja dins `signal {data}`, que els relés reenvien tal qual (no cal tocar `relay.mjs` ni `RelayServer.kt`).
+- **Espectador → amfitrió:** `{type:'pad-config', slot}` amb `slot` = `'auto'` | `'1'`..`'4'` | `'none'` (només mira: s'ignoren les seves ordres). L'espectador l'envia en entrar (`joined`), en tornar l'amfitrió (`host-online`) i quan l'usuari ho canvia. L'amfitrió també ho pot canviar des del tauler.
+- **Amfitrió → espectador:** `{type:'pad-state', choice, player, players[4], mode}`: `player` és 1..4, 0 (només mira) o `null` (encara sense assignar); `players` diu qui controla cada jugador (el jugador 1 sempre inclou l'amfitrió). S'envia només quan canvia.
+- **Amfitrió → espectador:** `{type:'identify'}`: el dispositiu vibra i mostra un avís (per saber quin dispositiu és quin).
+- Diversos dispositius poden triar el mateix jugador: les seves ordres es fusionen. El jugador 1 es fusiona amb l'amfitrió; els jugadors 2..4 només s'anuncien a la consola quan el cooperatiu local d'xCloud està actiu (si no, la consola els veuria com el primer mando).
 
 ## Connexió viva
 El relé envia un ping WebSocket cada 5 s a tothom i tanca els espectadors que no responen en 15 s (l'amfitrió, en 30 s). Els navegadors responen sols amb un pong, així que l'amfitrió no es desconnecta encara que no enviï res. L'amfitrió, a més, envia un missatge `ping` cada 10 s.

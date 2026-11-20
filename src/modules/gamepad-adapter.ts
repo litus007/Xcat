@@ -184,6 +184,9 @@ type AdaptedGamepad = {
     _bxPhysicalIndex: number;
 };
 
+/** Quin jugador controla un dispositiu: automàtic, jugador 1..4 o només mirar. */
+export type PadChoice = 'auto' | 'none' | 1 | 2 | 3 | 4;
+
 export class GamepadAdapter {
     private static instance: GamepadAdapter;
     public static getInstance = () => GamepadAdapter.instance ?? (GamepadAdapter.instance = new GamepadAdapter());
@@ -353,6 +356,8 @@ export class GamepadAdapter {
             return list;
         }
 
+        remoteOn && this.updateRemoteSlots();
+
         const result: Array<Gamepad | null> = new Array(list.length);
         let mergeIndex = -1;
         for (let i = 0; i < list.length; i++) {
@@ -365,15 +370,15 @@ export class GamepadAdapter {
             }
         }
 
-        // Fonts compartides: mando digital + espectadors (mode "comparteixen el jugador 1")
+        // Fonts del jugador 1: mando digital + espectadors que han triat (o tenen assignat) el jugador 1
         const sources: Array<{ buttons: number[]; axes: number[] }> = [];
         virtualOn && sources.push(this.virtual);
-        if (this.config.remoteMode !== 'players') {
-            sources.push(...this.activeRemoteStates());
-        }
+        sources.push(...this.activeRemoteStates(GamepadAdapter.HOST_SLOT));
 
-        // Mode jugadors: la consola necessita un jugador 1. Si l'amfitrió no té cap mando, se li crea un de neutre
-        const needsHostSlot = this.config.remoteMode === 'players' && remoteOn && mergeIndex < 0 && !result[0]?.connected;
+        // Hi ha espectadors-jugador (2, 3, 4) en un ordinador sense mando físic: la consola necessita un jugador 1. Sense
+        // ell, el primer mòbil que entra seria l'únic mando i la consola el tractaria com el jugador 1. En un mòbil o
+        // tauleta no es fa: allà el jugador 1 és el mando digital, i un mando buit amagaria el comandament tàctil d'xCloud.
+        const needsHostSlot = remoteOn && this.hasRemotePlayers() && mergeIndex < 0 && !result[0]?.connected && !this.isTouchOnlyHost();
 
         if (sources.length || needsHostSlot) {
             if (mergeIndex >= 0) {
@@ -389,10 +394,8 @@ export class GamepadAdapter {
             this.setStandalone(false);
         }
 
-        // Mode "un jugador per espectador": cada espectador ocupa una ranura lliure
-        if (this.config.remoteMode === 'players' && remoteOn) {
-            this.assignRemotePlayers(result);
-        }
+        // Espectadors que són els jugadors 2, 3 i 4
+        remoteOn && this.assignRemotePlayers(result);
 
         return result as any;
     };
@@ -454,9 +457,10 @@ export class GamepadAdapter {
      */
     private syncStandalone() {
         this.refreshConfig(true);
-        const sharedRemotes = this.config.remoteMode !== 'players' && this.remotes.size > 0;
-        const hostNeedsSlot = this.config.remoteMode === 'players' && this.remotes.size > 0;
-        this.setStandalone((this.virtual.active || sharedRemotes || hostNeedsSlot) && !this.hasPhysicalPad());
+        this.updateRemoteSlots();
+        const sharesPlayer1 = Array.from(this.remoteSlots.values()).some(slot => slot === GamepadAdapter.HOST_SLOT);
+        const hostNeedsSlot = this.hasRemotePlayers() && !this.isTouchOnlyHost();
+        this.setStandalone((this.virtual.active || sharesPlayer1 || hostNeedsSlot) && !this.hasPhysicalPad());
     }
 
     /** Avisa xCloud quan el mando digital passa a ser l'únic mando connectat (i viceversa). */
@@ -518,37 +522,133 @@ export class GamepadAdapter {
     /** Estat dels mandos dels espectadors, indexat per l'identificador que dona el relé. */
     readonly remotes = new Map<number, { buttons: number[]; axes: number[]; lastSeen: number; press: number[] }>();
 
+    /** Mòbil o tauleta sense ratolí: l'amfitrió hi juga amb el comandament tàctil o el mando digital. */
+    private isTouchOnlyHost(): boolean {
+        try {
+            return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
+        } catch (e) {
+            return false;
+        }
+    }
+
     /** Un toc ràpid al mòbil es manté premut aquest temps (ms) perquè la consola no se'l perdi entre dues lectures. */
     private static readonly MIN_PRESS_MS = 80;
-    private remotePads = new Map<number, any>();
+
+    // ---- Quin mando és cada dispositiu
+    //
+    // Cada espectador pot triar (visor o tauler de l'amfitrió): «auto», un jugador concret (1..4) o «none» (només mira:
+    // les seves ordres s'ignoren). Diversos dispositius poden compartir jugador (es fusionen). En «auto», el mode del relé
+    // decideix: compartit = jugador 1; jugadors = la primera ranura lliure (2, 3, 4).
+
+    private remoteChoice = new Map<number, PadChoice>();
+    /** Ranura efectiva de cada espectador: 0 = jugador 1 (comparteix amb l'amfitrió), 1..3 = jugadors 2..4, -1 = cap. */
     private remoteSlots = new Map<number, number>();
+    /** Un mando virtual per ranura (1..3); tots els espectadors d'aquella ranura hi escriuen. */
+    private slotPads = new Map<number, any>();
+
+    static parseChoice(value: unknown): PadChoice {
+        if (value === 'none' || value === 0 || value === '0') {
+            return 'none';
+        }
+
+        const n = Number(value);
+        return n >= 1 && n <= 4 ? (n as PadChoice) : 'auto';
+    }
+
+    setRemoteChoice(id: number, value: unknown) {
+        const choice = GamepadAdapter.parseChoice(value);
+        if ((this.remoteChoice.get(id) ?? 'auto') === choice) {
+            return;
+        }
+
+        choice === 'auto' ? this.remoteChoice.delete(id) : this.remoteChoice.set(id, choice);
+        this.diag(`espectador ${id} tria: ${choice === 'auto' ? 'automàtic' : choice === 'none' ? 'només mirar' : 'jugador ' + choice}`);
+        this.refreshConfig(true);
+        this.syncStandalone();
+        this.syncSlotPads();
+        this.onRemotesChanged?.();
+    }
+
+    getRemoteChoice(id: number): PadChoice {
+        return this.remoteChoice.get(id) ?? 'auto';
+    }
+
+    /** Jugador (1..4) que controla l'espectador; 0 si només mira; undefined si encara no ha enviat dades. */
+    playerOf(id: number): number | undefined {
+        const slot = this.remoteSlots.get(id);
+        return slot === undefined ? undefined : slot + 1;
+    }
+
+    /** Ha enviat dades fa menys de 2 s (per saber quin dispositiu «parla»). */
+    isRemoteActive(id: number): boolean {
+        const r = this.remotes.get(id);
+        return !!r && performance.now() - r.lastSeen < 2000;
+    }
+
+    private hasRemotePlayers(): boolean {
+        return Array.from(this.remoteSlots.values()).some(slot => slot > 0);
+    }
+
+    /** Calcula la ranura de cada espectador: primer les eleccions manuals, després els automàtics (que no es mouen si poden). */
+    private updateRemoteSlots() {
+        const taken = new Set<number>([GamepadAdapter.HOST_SLOT]);
+        if (this.installed) {
+            for (const gp of this.nativeGetGamepads() || []) {
+                gp?.connected && !gp.id.includes(VIRTUAL_PAD_ID) && taken.add(gp.index);
+            }
+        }
+
+        const ids = Array.from(this.remotes.keys()).sort((x, y) => x - y);
+        const next = new Map<number, number>();
+
+        for (const id of ids) {
+            const choice = this.remoteChoice.get(id);
+            if (choice === 'none') {
+                next.set(id, -1);
+            } else if (typeof choice === 'number') {
+                next.set(id, choice - 1);
+                choice > 1 && taken.add(choice - 1);
+            }
+        }
+
+        const shared = this.config.remoteMode !== 'players';
+        for (const id of ids) {
+            if (next.has(id)) {
+                continue;
+            }
+
+            if (shared) {
+                next.set(id, GamepadAdapter.HOST_SLOT);
+                continue;
+            }
+
+            const prev = this.remoteSlots.get(id);
+            const slot = prev !== undefined && prev > 0 && !taken.has(prev) ? prev : [1, 2, 3].find(i => !taken.has(i)) ?? -1;
+            slot > 0 && taken.add(slot);
+            next.set(id, slot);
+        }
+
+        this.remoteSlots = next;
+    }
 
     /**
      * Espectadors que fan de mando del jugador `index` (per reenviar-hi la vibració del joc).
-     * Mode compartit: tots són el jugador 1 (índex 0). Mode jugadors: cadascú té la seva ranura.
      */
     viewersForGamepad(index: number): number[] {
-        if (this.config.remoteMode === 'players') {
-            const ids: number[] = [];
-            this.remoteSlots.forEach((slot, id) => slot === index && ids.push(id));
-            return ids;
-        }
-
-        return index === 0 ? [...this.remotes.keys()] : [];
+        const ids: number[] = [];
+        this.remoteSlots.forEach((slot, id) => slot === index && ids.push(id));
+        return ids;
     }
 
-    /** S'avisa quan entra o surt un espectador (el mando digital de l'amfitrió en depèn, vegeu VirtualPad). */
+    /** S'avisa quan entra o surt un espectador o canvia de jugador (el mando digital de l'amfitrió en depèn, vegeu VirtualPad). */
     onRemotesChanged: (() => void) | null = null;
 
-    /** Hi ha algun mòbil (espectador) connectat enviant entrada? */
-    hasRemotes(): boolean {
-        return this.remotes.size > 0;
-    }
-
-    /** Hi ha mòbils que comparteixen el jugador 1 de l'amfitrió? (en mode jugadors l'amfitrió segueix jugant) */
-    hasSharedRemotes(): boolean {
-        this.refreshConfig();
-        return this.config.remoteMode !== 'players' && this.remotes.size > 0;
+    /**
+     * Quan hi ha un espectador, xCloud veu un mando connectat i amaga el seu comandament tàctil. Si l'amfitrió
+     * no té cap mando físic es queda sense controls: aleshores cal mostrar-li el mando digital.
+     */
+    hostNeedsPad(): boolean {
+        return this.remotes.size > 0 && !this.hasPhysicalPad();
     }
 
     setRemoteInput(id: number, buttons: number[], axes: number[]) {
@@ -565,33 +665,30 @@ export class GamepadAdapter {
         this.remotes.set(id, { buttons, axes, lastSeen: now, press });
 
         if (isNew) {
+            // Primer el jugador 1 (l'amfitrió) i després els altres: si la consola veiés abans el mòbil, el prendria per
+            // jugador 1. syncSlotPads() no connecta cap mando d'espectador mentre el cooperatiu no estigui actiu.
             this.refreshConfig(true);
-            this.config.remoteMode === 'players' ? this.ensureRemotePlayer(id) : this.syncStandalone();
+            this.syncStandalone();
+            this.syncSlotPads();
             this.onRemotesChanged?.();
         }
     }
 
     removeRemote(id: number) {
         this.remotes.delete(id);
-
-        const pad = this.remotePads.get(id);
-        if (pad && this.remoteSlots.has(id)) {
-            pad.connected = false;
-            BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: pad });
-        }
-
-        this.remotePads.delete(id);
-        this.loggedAssign.delete(id);
+        this.remoteChoice.delete(id);
         this.remoteSlots.delete(id);
 
+        this.updateRemoteSlots();
         this.syncStandalone();
-        this.restoreCoOp();
+        this.syncSlotPads();
         this.onRemotesChanged?.();
     }
 
     // ---- Cooperatiu local: perquè la consola vegi els espectadors com a jugadors reals (2, 3 i 4)
 
     private coOpForced = false;
+    private coOpWaitSince = 0;
 
     /** Traça sempre visible a la consola (BxLogger.info només surt en mode depuració). */
     private diag(...args: any[]) {
@@ -599,11 +696,10 @@ export class GamepadAdapter {
     }
 
     private warnedCoOp = false;
-    private loggedAssign = new Set<number>();
 
     /** Mentre hi hagi espectadors-jugadors, el cooperatiu s'ha de mantenir actiu encara que l'opció estigui apagada. */
     keepsCoOp(): boolean {
-        return this.remoteSlots.size > 0;
+        return this.hasRemotePlayers();
     }
 
     /**
@@ -622,11 +718,6 @@ export class GamepadAdapter {
             toggle(true);
             this.diag('cooperatiu local activat');
             Toast.show(t('local-co-op'), t('enabled'), { instant: true });
-
-            // toggleLocalCoOp() reconnecta els mandos físics però ignora els nostres: cal anunciar-los de nou
-            this.remotePads.forEach(pad => {
-                pad.connected && BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
-            });
         }
 
         return true;
@@ -634,66 +725,67 @@ export class GamepadAdapter {
 
     /** Quan no queda cap espectador-jugador, es torna al valor que té configurat l'usuari. */
     private restoreCoOp() {
-        if (!this.coOpForced || this.remoteSlots.size > 0) {
+        if (!this.coOpForced || this.hasRemotePlayers()) {
             return;
         }
 
         this.coOpForced = false;
+        this.coOpWaitSince = 0;
         (window as any).BX_EXPOSED?.toggleLocalCoOp?.(!!getStreamPref(StreamPref.LOCAL_CO_OP_ENABLED));
     }
 
     /** La ranura 0 (jugador 1 de la consola) és sempre de l'amfitrió: físic, digital, ratolí/teclat o fusionat. */
     private static readonly HOST_SLOT = 0;
 
-    /** Ranures (0..3) que ja ocupa algun mando: l'amfitrió, els físics i altres espectadors. */
-    private occupiedSlots(exceptId?: number): Set<number> {
-        const used = new Set<number>([GamepadAdapter.HOST_SLOT]);
-        if (this.installed) {
-            for (const gp of this.nativeGetGamepads() || []) {
-                gp?.connected && !gp.id.includes(VIRTUAL_PAD_ID) && used.add(gp.index);
-            }
-        }
-
-        this.remoteSlots.forEach((slot, id) => id !== exceptId && used.add(slot));
-        return used;
-    }
-
-    private ensureRemotePlayer(id: number) {
-        if (this.remoteSlots.has(id)) {
-            return;
-        }
-
-        // Primer s'habilita el cooperatiu: així xCloud ja tracta l'índex de cada mando en rebre'l
-        const coOp = this.enableCoOp();
-
-        // Els espectadors són els jugadors 2, 3 i 4 (ranures 1..3); mai la 0
-        const used = this.occupiedSlots(id);
-        let slot = -1;
-        for (let i = 1; i < 4; i++) {
-            if (!used.has(i)) { slot = i; break; }
-        }
-
-        if (slot < 0) {
-            return; // no queden ranures: la consola admet 4 mandos
-        }
-
-        const pad = {
-            id: `${VIRTUAL_PAD_ID} Remote ${id}`, index: slot, connected: true, mapping: 'standard', timestamp: performance.now(),
+    private makeSlotPad(slot: number) {
+        return {
+            id: `${VIRTUAL_PAD_ID} Remote ${slot}`, index: slot, connected: false, mapping: 'standard', timestamp: performance.now(),
             axes: [0, 0, 0, 0],
             buttons: new Array(17).fill(null).map(() => ({ pressed: false, touched: false, value: 0 })),
             vibrationActuator: null, hapticActuators: null, _bxAdapted: true,
         };
+    }
 
-        this.remotePads.set(id, pad);
-        this.remoteSlots.set(id, slot);
-        this.diag(`espectador ${id} → jugador ${slot + 1} (cooperatiu local: ${coOp ? 'actiu' : 'NO disponible encara'}, mode: ${this.config.remoteMode})`);
+    /**
+     * Crea, connecta i desconnecta els mandos virtuals dels jugadors 2..4 segons les ranures actuals. Un mando d'espectador
+     * NO s'anuncia a xCloud fins que el cooperatiu local està actiu: abans la consola el veuria com el primer mando i el
+     * tractaria com el jugador 1 (era el que passava amb el primer mòbil).
+     */
+    private syncSlotPads() {
+        const wanted = new Set<number>();
+        this.remoteSlots.forEach(slot => slot > 0 && wanted.add(slot));
 
-        if (!coOp && !this.warnedCoOp) {
-            this.warnedCoOp = true;
-            Toast.show(t('local-co-op'), t('local-co-op-unavailable'), { instant: true });
+        if (wanted.size) {
+            if (!this.enableCoOp()) {
+                this.coOpWaitSince ||= performance.now();
+                // No és un error: xCloud triga uns segons a tenir el gestor de mandos. Només s'avisa si s'allarga.
+                if (!this.warnedCoOp && performance.now() - this.coOpWaitSince > 8000) {
+                    this.warnedCoOp = true;
+                    Toast.show(t('local-co-op'), t('local-co-op-unavailable'), { instant: true });
+                }
+            } else {
+                this.coOpWaitSince = 0;
+            }
         }
 
-        BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
+        wanted.forEach(slot => !this.slotPads.has(slot) && this.slotPads.set(slot, this.makeSlotPad(slot)));
+
+        for (const [slot, pad] of Array.from(this.slotPads.entries())) {
+            if (!wanted.has(slot)) {
+                if (pad.connected) {
+                    pad.connected = false;
+                    BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: pad });
+                }
+                this.slotPads.delete(slot);
+            } else if (this.coOpForced && !pad.connected) {
+                pad.connected = true;
+                pad.timestamp = performance.now();
+                this.diag(`jugador ${slot + 1} connectat (cooperatiu local actiu, mode: ${this.config.remoteMode})`);
+                BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
+            }
+        }
+
+        wanted.size || this.restoreCoOp();
     }
 
     clearRemotes() {
@@ -709,57 +801,47 @@ export class GamepadAdapter {
         return { buttons, axes: r.axes };
     }
 
-    /** Un espectador amb la pestanya en segon pla (sense dades > 3 s) es considera en repòs. */
-    private activeRemoteStates() {
+    /** Estat dels espectadors que controlen la ranura donada. Un en segon pla (sense dades > 3 s) es considera en repòs. */
+    private activeRemoteStates(slot: number) {
         const now = performance.now();
-        return Array.from(this.remotes.values()).map(r => now - r.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(r));
+        const out: Array<{ buttons: number[]; axes: number[] }> = [];
+        this.remotes.forEach((r, id) => {
+            this.remoteSlots.get(id) === slot && out.push(now - r.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(r));
+        });
+        return out;
     }
 
     private assignRemotePlayers(result: Array<Gamepad | null>) {
-        // Si el cooperatiu no estava disponible quan va entrar l'espectador, s'activa en quant ho estigui
-        !this.coOpForced && this.enableCoOp();
+        this.syncSlotPads();
 
         const now = performance.now();
-        const ids = Array.from(this.remotes.keys()).sort((x, y) => x - y);
+        const bySlot = new Map<number, number[]>();
+        this.remoteSlots.forEach((slot, id) => {
+            if (slot > 0) {
+                const list = bySlot.get(slot) ?? [];
+                list.push(id);
+                bySlot.set(slot, list);
+            }
+        });
 
-        for (const id of ids) {
-            this.ensureRemotePlayer(id); // per si encara no té ranura
-
-            const pad = this.remotePads.get(id);
-            let slot = this.remoteSlots.get(id);
-            if (!pad || slot === undefined) {
-                continue;
+        bySlot.forEach((ids, slot) => {
+            const pad = this.slotPads.get(slot);
+            if (!pad || !pad.connected) {
+                return; // cooperatiu encara no actiu: no s'exposa
             }
 
-            // Si un mando (p. ex. un físic que acaba de connectar-se) ha ocupat la ranura, es busca una altra.
-            // La ranura de l'amfitrió no es toca mai: es comprova que no hi hagi res més a `result[slot]`.
-            if (slot === GamepadAdapter.HOST_SLOT || result[slot]?.connected) {
-                const used = this.occupiedSlots(id);
-                result.forEach((gp, i) => gp?.connected && used.add(i));
-                const free = [1, 2, 3].find(i => !used.has(i));
-                if (free === undefined) {
-                    continue;
-                }
-
-                pad.connected = false;
-                BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: pad });
-                slot = free;
-                pad.index = slot;
-                pad.connected = true;
-                this.remoteSlots.set(id, slot);
-                BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
-            }
-
-            if (!this.loggedAssign.has(id)) {
-                this.loggedAssign.add(id);
-                this.diag(`lectura de mandos per a l'espectador ${id}:`, result.map((gp, i) => `${i}:${gp?.connected ? gp.id.slice(0, 28) : '-'}`).join(' | '), `cooperatiu: ${this.coOpForced ? 'actiu' : 'NO'}`);
+            const states = this.activeRemoteStates(slot);
+            const physical = result[slot];
+            if (physical?.connected && physical !== pad) {
+                // Un mando físic de l'amfitrió ocupa aquesta ranura: s'hi fusiona en lloc de tapar-lo
+                result[slot] = this.mergeSources(physical, slot, states) as any;
+                return;
             }
 
             pad.timestamp = now;
-            const state = this.remotes.get(id)!;
-            this.fillFromSources(pad, [now - state.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(state)]);
+            this.fillFromSources(pad, states);
             result[slot] = pad;
-        }
+        });
     }
 
     private adaptOne(gp: Gamepad | null): Gamepad | AdaptedGamepad | null {

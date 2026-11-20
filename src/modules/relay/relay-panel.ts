@@ -1,13 +1,16 @@
 import qrcode from "qrcode-generator";
 import { CE } from "@utils/html";
 
-export type PanelViewer = { id: number; name: string; padOnly: boolean };
+export type PanelViewer = { id: number; name: string; padOnly: boolean; choice: string; player: number | null; active: boolean };
 export type PanelState = {
     pin: string;
     urls: string[];
     viewers: PanelViewer[];
     mode: string;                       // 'shared' | 'players'
+    encoder: string;                    // «GPU (H264)», «CPU» o buit si encara no es sap
     onKick: (id: number) => void;
+    onSetPad: (id: number, choice: string) => void;
+    onIdentify: (id: number) => void;
     clip?: { enabled: boolean; save: () => void; seconds: () => number };
 };
 
@@ -71,7 +74,16 @@ export class RelayPanel {
 
     /** Es crida quan canvia alguna cosa (entra/surt algú) per mantenir el tauler al dia. */
     static refresh() {
-        RelayPanel.isOpen() && RelayPanel.render();
+        if (!RelayPanel.isOpen()) {
+            return;
+        }
+
+        // Tornar a dibuixar tancaria el desplegable que l'usuari té obert
+        if (RelayPanel.$root?.contains(document.activeElement) && document.activeElement?.tagName === 'SELECT') {
+            return;
+        }
+
+        RelayPanel.render();
     }
 
     private static qr(text: string): string {
@@ -139,7 +151,31 @@ export class RelayPanel {
         for (const v of state.viewers) {
             const $kick = CE('button', { class: 'ghost' }, 'Expulsa');
             $kick.addEventListener('click', () => state.onKick(v.id));
-            card.appendChild(CE('div', { class: 'v' }, CE('span', {}, `${v.padOnly ? '🎮' : '📺'} ${v.name || 'Dispositiu ' + v.id}${v.padOnly ? ' · només mando' : ''}`), $kick));
+            const $id = CE('button', { class: 'ghost', title: 'El dispositiu vibra i mostra un avís' }, '📳 Identifica');
+            $id.addEventListener('click', () => state.onIdentify(v.id));
+
+            // Quin mando és aquest dispositiu (si l'automàtic s'equivoca, es tria a mà)
+            const $sel = CE('select') as HTMLSelectElement;
+            [['auto', 'Automàtic'], ['1', 'Jugador 1'], ['2', 'Jugador 2'], ['3', 'Jugador 3'], ['4', 'Jugador 4'], ['none', 'Només mira']]
+                .forEach(([value, label]) => $sel.appendChild(CE('option', { value }, label)));
+            $sel.value = v.choice;
+            $sel.addEventListener('change', () => state.onSetPad(v.id, $sel.value));
+
+            const who = v.player === null ? '…' : v.player === 0 ? 'no controla cap jugador' : `és el jugador ${v.player}`;
+            card.appendChild(CE('div', { class: 'v', style: 'flex-wrap:wrap;gap:6px' },
+                CE('span', {}, `${v.active ? '🟢' : '⚪'} ${v.padOnly ? '🎮' : '📺'} ${v.name || 'Dispositiu ' + v.id}${v.padOnly ? ' · només mando' : ''} · ${who}`),
+                CE('span', { style: 'display:flex;gap:6px;align-items:center' }, $sel, $id, $kick),
+            ));
+        }
+        if (state.viewers.length) {
+            card.appendChild(CE('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '🟢 = envia ordres ara mateix. Si dos dispositius repeteixen el mateix mando (p. ex. un mando Bluetooth connectat a tots dos), prem «Identifica» per saber quin és i posa\'n un en «Només mira» o canvia-li el jugador.'));
+        }
+
+        if (state.encoder) {
+            const gpu = state.encoder.startsWith('GPU');
+            card.appendChild(CE('div', { class: 'muted', style: 'margin-top:10px' }, gpu
+                ? `🎞 Vídeo codificat amb la gràfica: ${state.encoder}.`
+                : '🎞 Vídeo codificat amb la CPU (el navegador no ofereix codificació per gràfica en aquest PC): es limita a 720p perquè vagi fluid. Actualitza els controladors de la gràfica o prova un altre PC com a amfitrió per tenir 1080p.'));
         }
 
         if (state.clip) {

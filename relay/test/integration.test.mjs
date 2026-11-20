@@ -165,13 +165,13 @@ test('mode un jugador per espectador: ranures i esdeveniments de connexió', asy
     await until(() => env.adapter.remotes.size === 2);
 
     const pads = navigator.getGamepads();
-    // La ranura 0 és de l'amfitrió: els espectadors són els jugadors 2 i 3
-    assert.equal(pads[0], null);
+    // La ranura 0 és de l'amfitrió (un PC sense mando hi té un mando buit perquè la consola tingui jugador 1): els espectadors són els jugadors 2 i 3
+    assert.ok(pads[0] && !pads[0].id.includes('Remote') && pads[0].connected, 'jugador 1: mando buit de l\'amfitrió');
     assert.equal(pads[1].id.endsWith('Remote 1'), true);
     assert.equal(pads[2].id.endsWith('Remote 2'), true);
     assert.equal(pads[1].buttons[1].pressed, true);
     assert.equal(pads[2].buttons[2].pressed, true);
-    assert.deepEqual(env.events.filter(e => e[0] === 'gamepadconnected').map(e => [e[1].slice(-8), e[2]]), [['Remote 1', 1], ['Remote 2', 2]]);
+    assert.deepEqual(env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).map(e => [e[1].slice(-8), e[2]]), [['Remote 1', 1], ['Remote 2', 2]]);
 
     a.socket.destroy();
     await until(() => env.adapter.remotes.size === 1);
@@ -260,7 +260,9 @@ test('mode jugadors: s\'habilita el cooperatiu local abans de connectar i es res
     await until(() => env.events.some(e => e[0] === 'gamepadconnected'));
 
     assert.deepEqual(env.coopCalls, [true], 'primer s\'activa el cooperatiu');
-    assert.equal(env.events[0][2], 1, 'primer espectador = jugador 2 (ranura 1): la 0 és de l\'amfitrió');
+    const firstRemote = env.events.find(e => e[0] === 'gamepadconnected' && e[1].includes('Remote'));
+    assert.equal(firstRemote[2], 1, 'primer espectador = jugador 2 (ranura 1): la 0 és de l\'amfitrió');
+    assert.equal(env.events[0][2], 0, 'el jugador 1 de l\'amfitrió s\'anuncia ABANS del de l\'espectador (si no, la consola el prendria per jugador 1)');
 
     v.socket.destroy();
     await until(() => env.adapter.remotes.size === 0);
@@ -387,12 +389,14 @@ test('mode jugadors: amb un mando físic a la ranura 0, l\'espectador no el trep
     assert.equal(pads[1].id.endsWith('Remote 1'), true);
 });
 
-test('mode jugadors: sense cap mando a l\'amfitrió, el primer espectador és el jugador 2 (no el 1)', async () => {
+test('mode jugadors en un PC sense mando: l\'amfitrió té un jugador 1 buit i el primer espectador és el jugador 2 (no el 1)', async () => {
     const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'players' });
     env.adapter.setRemoteInput(1, idle, noAxes);
     const pads = navigator.getGamepads();
-    assert.equal(pads[0], null);
+    assert.ok(pads[0] && pads[0].connected && pads[0].index === 0, 'sense jugador 1 la consola tractaria el mòbil com a jugador 1');
+    assert.equal(pads[0].buttons.every(b => !b.pressed), true, 'el mando de l\'amfitrió està en repòs');
     assert.equal(pads[1].index, 1);
+    assert.equal(pads[1].id.endsWith('Remote 1'), true);
 });
 
 test('mode jugadors: si un mando físic ocupa la ranura d\'un espectador, aquest es mou sense tocar la 0', async () => {
@@ -406,8 +410,8 @@ test('mode jugadors: si un mando físic ocupa la ranura d\'un espectador, aquest
 
     const pads = navigator.getGamepads();
     assert.equal(pads[1], physical);
-    assert.equal(pads[2].id.endsWith('Remote 1'), true, 'l\'espectador passa a la ranura 2');
-    assert.equal(pads[0], null);
+    assert.equal(pads[2].id.endsWith('Remote 2'), true, 'l\'espectador passa a la ranura 2');
+    assert.equal(pads[0], null, 'amb un mando físic l\'amfitrió ja té mando: no se li afegeix cap mando buit');
 });
 
 test('reentrada: es neteja l\'estat antic i no queda cap mando repetit', async () => {
@@ -537,14 +541,15 @@ test('si la connexió d\'un espectador falla, o ell demana "resync", rep una ofe
     const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
     v.sendJson({ type: 'join', pin: '555666' });
     const joined = await v.json('joined');
-    const offer1 = (await v.json('signal')).data;
+    const nextOffer = async () => { for (;;) { const d = (await v.json('signal')).data; if (d.type === 'offer') return d; } };
+    const offer1 = await nextOffer();
     v.sendBinary(frame({ 0: 255 }));
     await until(() => env.adapter.remotes.has(joined.id));
 
     // 1) La connexió WebRTC passa a "failed": nova oferta (altre sid) i la primera es tanca
     env.pcs[0].connectionState = 'failed';
     env.pcs[0].fire('connectionstatechange');
-    const offer2 = (await v.json('signal')).data;
+    const offer2 = await nextOffer();
     assert.equal(offer2.type, 'offer');
     assert.notEqual(offer2.sid, offer1.sid);
     assert.equal(env.pcs[0].closed, true);
@@ -559,7 +564,7 @@ test('si la connexió d\'un espectador falla, o ell demana "resync", rep una ofe
     // 3) "resync" de l'espectador (passat el temps mínim entre reconstruccions)
     await sleep(2100);
     v.sendJson({ type: 'signal', data: { type: 'resync' } });
-    const offer3 = (await v.json('signal')).data;
+    const offer3 = await nextOffer();
     assert.notEqual(offer3.sid, offer2.sid);
     assert.equal(env.pcs.length, 3);
     env.handlers['state.stopped']();
@@ -643,7 +648,7 @@ test('adaptació automàtica: si la codificació va limitada per CPU, es baixa l
     await relay.close();
 });
 
-test('per defecte els espectadors reben la mateixa resolució que l\'amfitrió: sense reduccions ni adaptació', async () => {
+test('per defecte la resolució és la de l\'amfitrió, però si la CPU va justa baixa resolució (no fotogrames)', async () => {
     const relay = createRelay({ pin: '666777', discoveryPort: null });
     const port = await relay.listen(0, '127.0.0.1');
     const env = buildEnv(port);
@@ -656,13 +661,15 @@ test('per defecte els espectadors reben la mateixa resolució que l\'amfitrió: 
     v.sendJson({ type: 'join', pin: '666777' });
     await v.json('joined'); await v.json('signal');
     const pc = env.pcs[0];
-    pc.limit = 'cpu';                       // encara que la CPU vagi justa...
     pc.connectionState = 'connected';
     pc.fire('connectionstatechange');
     await until(() => pc.params);
-    await sleep(6000);                      // ...passen més de dos mostrejos d'adaptació
-    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1, 'la resolució no es redueix mai');
-    assert.equal(pc.params.degradationPreference, 'maintain-resolution');
+    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1, 'al començar, la resolució original');
+    assert.equal(pc.params.degradationPreference, 'maintain-framerate', 'mai es sacrifiquen fotogrames');
+    pc.limit = 'cpu';                       // la CPU no aguanta recodificar...
+    await until(() => pc.params.encodings[0].scaleResolutionDownBy > 1, 9000);
+    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1.5, '...i baixa un graó de resolució');
+    assert.equal(pc.params.degradationPreference, 'maintain-framerate');
     env.handlers['state.stopped']();
     await relay.close();
 });
@@ -720,6 +727,100 @@ test('canal de dades d\'entrada: el mando arriba pel canal WebRTC (sense passar 
     const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
     dc.emit('message', { data: ab });
     await until(() => env.adapter.remotes.has(joined.id));
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('cooperatiu local: mentre xCloud no ha creat el gestor de mandos (funció buida) no es dona per activat; quan hi és, s\'activa i es tornen a anunciar els mandos remots', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'players' });
+    const stub = Object.assign(() => { env.coopCalls.push('stub'); }, { isStub: true });
+    window.BX_EXPOSED.toggleLocalCoOp = stub;                       // abans que xCloud creï el gestor
+
+    env.adapter.setRemoteInput(1, idle, noAxes);
+    navigator.getGamepads();
+    assert.deepEqual(env.coopCalls, [], 'la funció buida no es crida ni compta com a cooperatiu activat');
+    const announced = () => env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).length;
+    const before = announced();
+
+    window.BX_EXPOSED.toggleLocalCoOp = v => env.coopCalls.push(v);  // xCloud ja ha creat el gestor
+    navigator.getGamepads();
+    assert.deepEqual(env.coopCalls, [true], 'ara sí que s\'activa');
+    assert.equal(announced(), before + 1, 'el mando remot es torna a anunciar perquè xCloud el tracti com a jugador 2');
+});
+
+test('toc ràpid del mòbil: el botó es manté premut un temps mínim perquè la consola no se\'l perdi entre dues lectures', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'players' });
+    const pressed = Array(17).fill(0); pressed[0] = 1;
+
+    env.adapter.setRemoteInput(1, pressed, noAxes);
+    env.adapter.setRemoteInput(1, idle, noAxes);                      // s'aixeca el dit de seguida
+    assert.equal(navigator.getGamepads()[1].buttons[0].pressed, true, 'encara es veu premut');
+
+    await new Promise(r => setTimeout(r, 130));
+    assert.equal(navigator.getGamepads()[1].buttons[0].pressed, false, 'passat el temps mínim, es deixa anar');
+});
+
+test('amfitrió tàctil (mòbil) amb espectadors en mode jugadors: conserva el mando digital i la ranura 0 NO s\'ocupa amb un mando buit', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'players' });
+    window.matchMedia = q => ({ matches: /coarse/.test(q) });          // sense ratolí: dispositiu només tàctil
+    try {
+        env.adapter.setRemoteInput(1, idle, noAxes);
+        assert.equal(env.adapter.hostNeedsPad(), true, 'sense mando físic, l\'amfitrió necessita el digital');
+        assert.equal(navigator.getGamepads()[0], null, 'un mando buit amagaria el comandament tàctil d\'xCloud i l\'amfitrió es quedaria sense controls');
+        assert.equal(navigator.getGamepads()[1].id.endsWith('Remote 1'), true);
+    } finally {
+        delete window.matchMedia;
+    }
+});
+
+test('cada dispositiu tria el seu mando (pad-config): auto, jugador N o només mira; l\'amfitrió li ho confirma (pad-state)', async () => {
+    const relay = createRelay({ pin: '909090', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port, { 'relay.viewerMode': 'players' });
+    env.RelayHost.getInstance().setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const padState = async (v, pred) => { for (;;) { const d = (await v.json('signal')).data; if (d.type === 'pad-state' && pred(d)) return d; } };
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '909090', name: 'Maria', padOnly: true });
+    const joined = await v.json('joined');
+    v.sendBinary(frame({ 0: 255 }));
+    await until(() => env.adapter.remotes.has(joined.id));
+
+    // Automàtic en mode jugadors: el primer jugador lliure (2)
+    let st = await padState(v, d => d.player === 2);
+    assert.equal(st.choice, 'auto');
+    assert.equal(st.players[0], 'Amfitrió');
+    assert.equal(st.players[1], 'Maria');
+
+    // Tria el jugador 4
+    v.sendJson({ type: 'signal', data: { type: 'pad-config', slot: '4' } });
+    st = await padState(v, d => d.player === 4);
+    assert.equal(st.choice, 4);
+    assert.equal(env.adapter.playerOf(joined.id), 4);
+
+    // Només mira: les seves ordres no controlen cap jugador
+    v.sendJson({ type: 'signal', data: { type: 'pad-config', slot: 'none' } });
+    st = await padState(v, d => d.player === 0);
+    assert.equal(env.adapter.viewersForGamepad(1).length + env.adapter.viewersForGamepad(2).length + env.adapter.viewersForGamepad(3).length, 0);
+
+    // Valors absurds tornen a automàtic
+    v.sendJson({ type: 'signal', data: { type: 'pad-config', slot: '99' } });
+    st = await padState(v, d => d.choice === 'auto' && d.player === 2);
+    assert.equal(st.player, 2);
+
+    // Dos dispositius poden compartir el mateix jugador (es fusionen)
+    const w = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    w.sendJson({ type: 'join', pin: '909090', name: 'Pau', padOnly: true });
+    const joinedW = await w.json('joined');
+    w.sendBinary(frame({ 0: 255 }));
+    await until(() => env.adapter.remotes.has(joinedW.id));
+    v.sendJson({ type: 'signal', data: { type: 'pad-config', slot: '3' } });
+    w.sendJson({ type: 'signal', data: { type: 'pad-config', slot: '3' } });
+    await until(() => env.adapter.playerOf(joined.id) === 3 && env.adapter.playerOf(joinedW.id) === 3);
+    assert.deepEqual(env.adapter.viewersForGamepad(2).sort(), [joined.id, joinedW.id].sort());
+
     env.handlers['state.stopped']();
     await relay.close();
 });

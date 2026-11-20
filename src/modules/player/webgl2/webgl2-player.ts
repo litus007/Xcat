@@ -1,3 +1,4 @@
+import { AppInterface } from "@utils/global";
 import { compressCodeFile } from "@macros/build" with { type: "macro" };
 
 import { StreamPref } from "@/enums/pref-keys";
@@ -58,17 +59,28 @@ export class WebGL2Player extends BaseCanvasPlayer {
     }
 
     protected async setupShaders(): Promise<void> {
-        const gl = this.$canvas.getContext('webgl2', {
+        const attributes = {
             isBx: true,
             antialias: true,
             alpha: false,
             depth: false,
-            // Menys latència: el navegador no sincronitza el canvas amb el compositor
-            desynchronized: true,
             preserveDrawingBuffer: false,
             stencil: false,
             powerPreference: getStreamPref(StreamPref.VIDEO_POWER_PREFERENCE),
-        } as WebGLContextAttributes) as WebGL2RenderingContext;
+        } as WebGLContextAttributes;
+
+        // `desynchronized` redueix la latència, però a Android WebView (l'app) pot impedir crear el context o deixar la
+        // imatge en negre: només es prova a navegadors d'escriptori i, si falla, es reintenta sense
+        let gl: WebGL2RenderingContext | null = null;
+        if (!AppInterface) {
+            gl = this.$canvas.getContext('webgl2', { ...attributes, desynchronized: true } as WebGLContextAttributes) as WebGL2RenderingContext | null;
+        }
+        if (!gl) {
+            gl = this.$canvas.getContext('webgl2', attributes) as WebGL2RenderingContext | null;
+        }
+        if (!gl) {
+            throw new Error('No s\'ha pogut crear el context WebGL2');
+        }
         this.gl = gl;
 
         const compile = (type: number, source: string) => {
@@ -95,6 +107,8 @@ export class WebGL2Player extends BaseCanvasPlayer {
             console.error(`Link failed: ${gl.getProgramInfoLog(program)}`);
             console.error(`vs info-log: ${gl.getShaderInfoLog(vShader)}`);
             console.error(`fs info-log: ${gl.getShaderInfoLog(fShader)}`);
+            // Sense programa no es pot dibuixar res: millor tornar al vídeo normal que quedar-se en negre
+            throw new Error('Els shaders no s\'han pogut enllaçar');
         }
 
         // Els shaders ja no calen un cop enllaçat el programa

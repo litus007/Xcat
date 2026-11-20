@@ -33,6 +33,11 @@ class StartActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@StartActivity, ViewerActivity::class.java)) }
         })
 
+        // Pantalla nova (disseny animat): es prova a part, sense tocar el flux que ja funciona
+        column.addView(UiKit.button(this, "✨  Pantalla nova (prova)", Color.parseColor("#3A3B40")).apply {
+            setOnClickListener { startActivity(Intent(this@StartActivity, StartWebActivity::class.java)) }
+        })
+
         column.addView(UiKit.text(this, "Per veure i jugar a la partida d'un altre dispositiu de casa, que tingui el repetidor activat.", 13f).apply { alpha = 0.7f })
 
         setContentView(ScrollView(this).apply {
