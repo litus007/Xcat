@@ -7,6 +7,7 @@ export type PanelState = {
     urls: string[];
     viewers: PanelViewer[];
     mode: string;                       // 'shared' | 'players'
+    encoderReport: string;              // què sap codificar el navegador i amb què (per diagnosticar)
     encoder: string;                    // «GPU (H264)», «CPU» o buit si encara no es sap
     onKick: (id: number) => void;
     onSetPad: (id: number, choice: string) => void;
@@ -176,6 +177,10 @@ export class RelayPanel {
             card.appendChild(CE('div', { class: 'muted', style: 'margin-top:10px' }, gpu
                 ? `🎞 Vídeo codificat amb la gràfica: ${state.encoder}.`
                 : '🎞 Vídeo codificat amb la CPU (el navegador no ofereix codificació per gràfica en aquest PC): es limita a 720p perquè vagi fluid. Actualitza els controladors de la gràfica o prova un altre PC com a amfitrió per tenir 1080p.'));
+        }
+
+        if (state.encoderReport) {
+            card.appendChild(CE('div', { class: 'muted', style: 'font-size:12px;margin-top:4px;word-break:break-word' }, `Codificació: ${state.encoderReport}`));
         }
 
         if (state.clip) {

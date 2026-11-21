@@ -51,3 +51,37 @@ visor amb el botó ⋯ i temps mínim de pulsació).
 - **Mandos repetits:** botó «📳 Identifica» al tauler (el dispositiu vibra i mostra un avís), indicador 🟢 de qui envia ordres, insígnia «J2» al visor, i al visor es poden desmarcar les fonts d'entrada (mando físic / tàctil / teclat) del dispositiu.
 - **Qualitat del vídeo:** es detecta si el PC codifica per GPU (`mediaCapabilities.powerEfficient`); el còdec amb maquinari passa primer. Si només hi ha CPU, es limita a 720p60 en lloc d'acabar baixant resolució a cops. La píndola i el tauler ho mostren (GPU/CPU). Electron: VAAPI a Linux i registre de l'estat de la GPU a la consola.
 - Proves del relé: 51/51 (una de nova pel selector de mando; adaptades les que fixaven l'anunci immediat dels mandos).
+
+## 1.261120.0003 — correcció de regressions de la 0002
+
+- **Mandos remots que no es creaven:** esperar el cooperatiu local abans d'anunciar el mando bloquejava tot (xCloud no crea el seu gestor de mandos, i per tant `toggleLocalCoOp` queda buit, fins que veu un mando connectat). Es torna a anunciar de seguida; es manté que el jugador 1 de l'amfitrió s'anuncia primer.
+- **Font a 320x180 (VP8, CPU):** a Electron no hi ha codificador per maquinari. `maintain-framerate` amb CPU deixava que Chromium degradés la resolució fins a 320x180. Ara, amb CPU (o encara desconegut): 720p màx., 30 fps, `maintain-resolution` i baixada per graons controlada. Amb GPU: 60 fps i `maintain-framerate`. El codificador es dedueix del nom real que dona Chromium (`libvpx`, `OpenH264` = CPU), no només de la sonda. La sonda ja no considera VP8.
+- Proves: 52/52.
+
+## 1.261120.0004 — resolució del relé (contentHint) i mando físic tardà
+
+- **320x180 a 60 fps:** Chromium no fa cas de `RTCRtpSendParameters.degradationPreference`; la preferència real surt del `contentHint` de la pista, que el relé posava sempre a `'motion'` (= mantenir fotogrames, degradar resolució). Amb un codificador per CPU (VP8) la resolució s'enfonsava. Ara `'detail'` amb CPU (o encara desconegut) i `'motion'` només quan Chromium confirma un codificador no per programari. La sonda de `mediaCapabilities` només ordena còdecs; GPU/CPU ho decideix el nom real del codificador.
+- **Retard dels botons tàctils:** l'entrada triga ~7 ms; el que es percep és que la vibració (immediata, va pel relé) arriba abans que la imatge (vídeo ≈ 70 ms, sobretot buffer). Baixa amb fotogrames regulars.
+- **Mando físic que apareix tard** (p. ex. en entrar a la selecció de mandos): xCloud havia numerat els jugadors per ordre de connexió i el físic acabava de jugador 3. Quan apareix un mando físic i ja hi havia el jugador 1 buit o mandos d'espectador, s'apaga i s'encén el cooperatiu local perquè es renumerin. **No verificat en maquinari.**
+- La píndola del relé mostra la versió de l'script (per saber quina s'està executant).
+
+## 1.261120.0005 — el mòbil compartia el jugador 1; buffer de vídeo
+
+- **Mòbil com a jugador 1 (compartint mando amb l'ordinador):** quan el cooperatiu local d'xCloud està apagat, tots els mandos van al jugador 1. Settings-manager, el ratolí/teclat i el nostre propi codi l'encenen i l'apaguen, i `enableCoOp()` només ho feia una vegada (`coOpForced`). Ara el parche `local-co-op-enable` publica l'estat real (`BX_EXPOSED.localCoOpActive`) i avisa amb l'esdeveniment `bx-coop-toggled`; l'adaptador el torna a activar si algú l'apaga (màx. una vegada per segon) i, cada vegada que s'activa, desconnecta i torna a connectar els mandos d'espectador per ordre de ranura. **No verificat amb xCloud real.**
+- La renumeració del cooperatiu per un mando físic que apareix tard només es fa si el jugador 1 de l'amfitrió era el mando buit (abans també saltava en iniciar-se, i podia deixar el mòbil de jugador 1).
+- **Buffer ~75 ms:** àudio i vídeo anaven al mateix MediaStream (mateix msid) i Chromium retarda el vídeo per sincronitzar-lo amb el buffer de l'àudio. Ara l'amfitrió els envia en fluxos separats; el visor els ajunta en un flux local només per reproduir-los.
+- Ajustos del visor: cada canvi es desa a l'instant (localStorage); el botó «Tancar» només tanca el tauler.
+- Proves: 52/52 (la 26 cobreix el reactivat i el reanunci).
+
+## 1.261121.0001 — entrada tàctil sense pèrdues; fps i informe de codificadors del relé
+
+- **Botons «premuts però sense efecte»:** l'entrada va per un canal de dades `ordered:false, maxRetransmits:0` (sense reintents): un paquet perdut deixava l'amfitrió amb l'estat vell fins al proper canvi o batec (250 ms). Ara el visor repeteix cada canvi 2 vegades més (a 8 i 16 ms; 26 bytes), el batec és de 80 ms, i un toc que comença i acaba entre dos mostrejos es manté (latch) almenys un fotograma. L'amfitrió fixa l'estat (no l'acumula), així que les repeticions són inofensives. Temps mínim de pulsació a l'amfitrió: 80 → 50 ms per no fondre pulsacions ràpides.
+- **Nou ajust «Fotogrames del relé»:** Automàtic (60 amb GPU, 30 amb CPU), 60 o 30.
+- **Informe de codificadors** (consola i tauler): què pot codificar el navegador i amb què (GPU/CPU) per a H264, VP9, AV1 i VP8, i quins còdecs pot enviar. Serveix per saber si a aquest PC hi ha H.264 per maquinari.
+- Proves: 52/52.
+
+## 1.261121.0002 — mandos «tots J1» (regressió dependent del moment)
+
+- **Causa:** `enableCoOp()` només activava el cooperatiu local si `coOpForced` era fals, i aquest valor viu tant com la pàgina. En tornar a entrar a la partida xCloud crea un gestor de mandos nou amb el cooperatiu APAGAT (`localCoOpActive` sense definir) i el codi pensava que ja estava actiu; amb el cooperatiu apagat tots els mandos van al jugador 1, i triar jugador manualment no hi canvia res. A més, un mando d'espectador es podia anunciar abans d'activar-lo i quedava registrat com a jugador 1. Era una condició de carrera: la v6 anava bé o no segons el moment, i els canvis de la v7 (més paquets, més ràpid) només van fer que surtís.
+- **Ara:** es mira sempre l'estat real (`BX_EXPOSED.localCoOpActive !== true` → activar, màx. 1/s); abans de commutar es desanuncien els mandos d'espectador anunciats amb el mode antic i després es reanuncia el mando buit de l'amfitrió; els mandos d'espectador NOMÉS s'anuncien amb el cooperatiu actiu (si el parche no existeix, passats 3 s s'anuncien igualment com a recurs, i a 8 s surt l'avís). `tick()` cada 2 s des del relé fa que no calgui esperar que xCloud sondegi els mandos; `keepsCoOp()` actualitza les ranures abans de respondre (settings-manager/ratolí/teclat l'apaguen en començar la partida).
+- Proves: 54/54 (noves: nova partida i ordre d'anunci). No verificat amb xCloud real.

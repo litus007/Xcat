@@ -1,7 +1,7 @@
 import { GlobalPref } from "@/enums/pref-keys";
 import { BxEventBus } from "@utils/bx-event-bus";
 import { BxLogger } from "@utils/bx-logger";
-import { AppInterface, STATES } from "@utils/global";
+import { AppInterface, SCRIPT_VERSION, STATES } from "@utils/global";
 import { CE } from "@utils/html";
 import { getGlobalPref } from "@utils/pref-utils";
 import { Toast } from "@utils/toast";
@@ -84,6 +84,7 @@ export class RelayHost {
     private hwEncoder: boolean | null = null;
     private hwCodecMime: string | null = null;
     private encoderProbe: Promise<void> | null = null;
+    private encoderReport = '';
     private sourceHeight = 0;                          // alçada del vídeo de la partida (per calcular la reducció)
     private adaptTimer: number | null = null;
     private rumbleLast = new Map<number, { t: number; key: string }>();
@@ -168,6 +169,7 @@ export class RelayHost {
                 player: this.adapter.playerOf(id) ?? null,
                 active: this.adapter.isRemoteActive(id),
             })),
+            encoderReport: this.encoderReport,
             encoder: this.hwEncoder === null ? '' : this.hwEncoder ? `GPU (${(this.hwCodecMime || '').replace('video/', '')})` : 'CPU',
             onKick: id => this.send({ type: 'kick', id }),
             onSetPad: (id, choice) => {
@@ -710,12 +712,13 @@ export class RelayHost {
 
         const stream = new MediaStream();
         try {
-            (video as any).contentHint = 'motion';
+            (video as any).contentHint = this.hwEncoder === true ? 'motion' : 'detail';
         } catch (e) {}
         pc.addTrack(video, stream);
 
         const audio = this.getAudioTrack();
-        audio && pc.addTrack(audio, stream);
+        // Flux separat: amb el mateix msid Chromium sincronitza àudio i vídeo al receptor i el vídeo s'espera l'àudio
+        audio && pc.addTrack(audio, new MediaStream());
 
         pc.addEventListener('icecandidate', e => {
             e.candidate && this.send({ type: 'signal', to: id, data: { ...e.candidate.toJSON(), sid } });
@@ -886,6 +889,12 @@ export class RelayHost {
 
     /** Factor de reducció de resolució d'un espectador: el límit d'alçada configurat i, a sobre, l'adaptació automàtica. */
     /** Límit d'alçada per espectador; 0 = igual que la partida de l'amfitrió (mode per defecte, sense reduccions). */
+    /** Fotogrames màxims: «auto» = 60 amb GPU i 30 amb CPU; l'usuari pot forçar-ne 60 o 30. */
+    private fpsCap(): number {
+        const pref = parseInt(String(getGlobalPref(GlobalPref.RELAY_FPS)), 10);
+        return pref === 60 || pref === 30 ? pref : this.hwEncoder === true ? 60 : 30;
+    }
+
     private maxHeight(): number {
         return parseInt(String(getGlobalPref(GlobalPref.RELAY_MAX_HEIGHT)), 10) || 0;
     }
@@ -894,10 +903,10 @@ export class RelayHost {
         const maxHeight = this.maxHeight();
 
         // Sense límit («igual que l'amfitrió») la base és 1, però l'adaptació per CPU continua baixant graons si cal
-        // Sense límit i amb codificador per programari: 720p. Recodificar 1080p60 amb la CPU no hi arriba i la imatge acabava
-        // baixant de resolució a cops (borrosa) o de fotogrames. Amb la GPU no hi ha límit.
+        // Sense límit i amb codificador per programari (o encara desconegut): 720p. Recodificar 1080p60 amb la CPU no hi arriba.
+        // Amb la GPU no hi ha límit.
         const SOFTWARE_CAP = 720;
-        const limit = maxHeight || (this.hwEncoder === false ? SOFTWARE_CAP : 0);
+        const limit = maxHeight || (this.hwEncoder !== true ? SOFTWARE_CAP : 0);
         const base = limit && this.sourceHeight ? Math.max(1, this.sourceHeight / limit) : 1;
         return Math.round(base * ADAPT_STEPS[peer.adaptStep]! * 100) / 100;
     }
@@ -927,13 +936,20 @@ export class RelayHost {
                 }
                 params.encodings[0]!.maxBitrate = maxBitrate;
                 params.encodings[0]!.scaleResolutionDownBy = Math.max(1, scale);
-                params.encodings[0]!.maxFramerate = 60;
+                // Amb GPU: 60 fps i, si va just, baixa resolució abans que fotogrames. Amb CPU (a Electron només hi ha VP8 per
+                // programari): 30 fps fixos i mai deixar que Chromium degradi sol la resolució (arribava a 320x180). Si encara
+                // no n'hi ha prou, l'adaptació de més avall baixa la resolució per graons controlats.
+                const hardware = this.hwEncoder === true;
+                params.encodings[0]!.maxFramerate = this.fpsCap();
                 (params.encodings[0] as any).priority = 'high';
                 (params.encodings[0] as any).networkPriority = 'high';
-                // Per jugar importa més la fluïdesa que els píxels: quan el codificador va just, ha de baixar la resolució,
-                // no els fotogrames. Abans, amb «igual que l'amfitrió», es feia servir 'maintain-resolution' i un PC que
-                // no aguantava recodificar 1080p60 acabava a ~25 fps.
-                (params as any).degradationPreference = 'maintain-framerate';
+                (params as any).degradationPreference = hardware ? 'maintain-framerate' : 'maintain-resolution';
+                // Chromium no fa cas de degradationPreference: la preferència real surt del contentHint de la pista.
+                // 'motion' = manté els fotogrames i degrada la resolució (amb CPU arribava a 320x180 a 60 fps);
+                // 'detail' = manté la resolució i, si cal, baixa fotogrames.
+                try {
+                    (sender.track as any).contentHint = hardware ? 'motion' : 'detail';
+                } catch (e) {}
                 await sender.setParameters(params);
             } catch (e) {
                 BxLogger.warning(this.LOG_TAG, 'No es pot fixar la taxa de bits', e);
@@ -960,6 +976,7 @@ export class RelayHost {
             stats.forEach((r: any) => {
                 if (r.type === 'outbound-rtp' && r.kind === 'video') {
                     reason = r.qualityLimitationReason || 'none';
+                    this.learnEncoder(String(r.encoderImplementation || ''));
                     peer.stat = {
                         fps: Math.round(r.framesPerSecond || 0),
                         height: r.frameHeight || 0,
@@ -1016,38 +1033,56 @@ export class RelayHost {
 
         this.encoderProbe = (async () => {
             const mc = (navigator as any).mediaCapabilities;
-            if (!mc?.encodingInfo) {
-                return;
-            }
+            const sendable = (RTCRtpSender.getCapabilities?.('video')?.codecs ?? []).map(c => c.mimeType.replace('video/', ''));
+            const report: string[] = [];
 
-            const candidates: Array<[string, string]> = [
-                ['video/H264', 'video/H264;profile-level-id=42e01f;packetization-mode=1'],
-                ['video/VP9', 'video/VP9;profile-id=0'],
-                ['video/VP8', 'video/VP8'],
-                ['video/AV1', 'video/AV1'],
+            const candidates: Array<[string, string, boolean]> = [
+                ['H264', 'video/H264;profile-level-id=42e01f;packetization-mode=1', true],
+                ['VP9', 'video/VP9;profile-id=0', true],
+                ['AV1', 'video/AV1', true],
+                ['VP8', 'video/VP8', false],   // només s'informa: no té codificador per maquinari a l'escriptori
             ];
 
-            let supportedAny = false;
-            for (const [mime, contentType] of candidates) {
+            for (const [name, contentType, canPrefer] of candidates) {
+                if (!mc?.encodingInfo) {
+                    break;
+                }
+
                 try {
                     const info = await mc.encodingInfo({ type: 'webrtc', video: { contentType, width: 1920, height: 1080, bitrate: 10_000_000, framerate: 60 } });
-                    supportedAny = supportedAny || !!info.supported;
-                    if (info.supported && info.powerEfficient) {
-                        this.hwEncoder = true;
-                        this.hwCodecMime = mime;
-                        break;
+                    report.push(`${name}: ${info.supported ? (info.powerEfficient ? 'GPU' : 'CPU') : 'no'}`);
+                    // Només serveix per ordenar els còdecs: que sigui GPU o CPU ho diu el nom real del codificador (learnEncoder)
+                    if (canPrefer && info.supported && info.powerEfficient && !this.hwCodecMime) {
+                        this.hwCodecMime = 'video/' + name;
                     }
-                } catch (e) {}
+                } catch (e) {
+                    report.push(`${name}: ?`);
+                }
             }
 
-            if (this.hwEncoder === null && supportedAny) {
-                this.hwEncoder = false;
-            }
-
-            console.log('%c[xCloud Català]%c Codificador del relé:', 'color:#4caf50;font-weight:bold', '', this.hwEncoder === null ? 'desconegut' : this.hwEncoder ? `GPU (${this.hwCodecMime})` : 'CPU (programari)');
+            this.encoderReport = `${report.join(' · ') || 'sense dades'} — el navegador pot enviar: ${Array.from(new Set(sendable)).join(', ') || '?'}`;
+            console.log('%c[xCloud Català]%c Codificadors del relé:', 'color:#4caf50;font-weight:bold', '', this.encoderReport);
             this.applyBitrates();
             this.showPill(false, true);
         })().catch(() => {});
+    }
+
+    /** El nom real del codificador que fa servir Chromium (libvpx, OpenH264 = programari) val més que la sonda. */
+    private learnEncoder(impl: string) {
+        if (!impl) {
+            return;
+        }
+
+        const software = /libvpx|openh264|libaom|svt|software|SimulcastEncoderAdapter\s*\(lib/i.test(impl);
+        const now = !software;
+        if (this.hwEncoder === now) {
+            return;
+        }
+
+        this.hwEncoder = now;
+        now || (this.hwCodecMime = null);
+        console.log('%c[xCloud Català]%c Codificador real del relé:', 'color:#4caf50;font-weight:bold', '', impl, software ? '→ CPU (programari)' : '→ GPU');
+        this.applyBitrates();
     }
 
     private preferHardwareCodec(pc: RTCPeerConnection) {
@@ -1089,6 +1124,7 @@ export class RelayHost {
         this.diagTimer && window.clearInterval(this.diagTimer);
         // Mentre hi hagi espectadors, la píndola mostra quants mandos envien dades (útil per diagnosticar)
         this.diagTimer = window.setInterval(() => {
+            this.adapter.tick();
             this.pushPadStates();
             this.peers.size && this.$pill && this.showPill(false, true);
         }, 2000);
@@ -1132,7 +1168,7 @@ export class RelayHost {
 
         const url = this.info.urls[0] ?? '';
         const viewers = this.viewers.size ? ` · ${t('relay-viewers', { count: this.viewers.size })} · ${t('relay-diag-input', { count: this.activeRemotePads() })}` : '';
-        this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers}${this.encoderSummary()} · 📡 QR`;
+        this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers}${this.encoderSummary()} · 📡 QR · v${SCRIPT_VERSION}`;
         this.$pill.classList.remove('bx-gone');
         RelayPanel.refresh();
 

@@ -59,6 +59,11 @@ $this$.toggleLocalCoOp = (enable: boolean) => {
         window.dispatchEvent(new GamepadEvent('gamepaddisconnected', { gamepad }));
         window.dispatchEvent(new GamepadEvent('gamepadconnected', { gamepad }));
     }
+
+    // Els mandos virtuals dels espectadors s'han de tornar a anunciar amb el nou mode (si no, xCloud els té registrats
+    // com a jugador 1 i comparteixen mando amb l'amfitrió)
+    window.BX_EXPOSED.localCoOpActive = !!enable;
+    window.dispatchEvent(new CustomEvent('bx-coop-toggled', { detail: !!enable }));
 };
 
 // Expose this method

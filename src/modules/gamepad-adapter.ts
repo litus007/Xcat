@@ -209,6 +209,7 @@ export class GamepadAdapter {
 
     /** Instal·la els ganxos. Cal cridar-ho aviat (abans que el mòdul de ratolí i teclat). */
     install() {
+        window.addEventListener('bx-coop-toggled', this.reannounceSlotPads);
         if (this.installed || !('getGamepads' in window.navigator)) {
             return;
         }
@@ -369,6 +370,14 @@ export class GamepadAdapter {
                 mergeIndex = i;
             }
         }
+
+        // Un mando físic que apareix quan ja hi havia el jugador 1 buit de l'amfitrió o mandos d'espectador: xCloud ja ha
+        // assignat els jugadors per ordre de connexió i el mando físic acabava de jugador 3. Es refà l'ordre.
+        const physicalNow = mergeIndex >= 0;
+        if (physicalNow && !this.hadPhysical && this.standaloneConnected) {
+            this.scheduleCoOpRebuild();
+        }
+        this.hadPhysical = physicalNow;
 
         // Fonts del jugador 1: mando digital + espectadors que han triat (o tenen assignat) el jugador 1
         const sources: Array<{ buttons: number[]; axes: number[] }> = [];
@@ -532,7 +541,7 @@ export class GamepadAdapter {
     }
 
     /** Un toc ràpid al mòbil es manté premut aquest temps (ms) perquè la consola no se'l perdi entre dues lectures. */
-    private static readonly MIN_PRESS_MS = 80;
+    private static readonly MIN_PRESS_MS = 50;
 
     // ---- Quin mando és cada dispositiu
     //
@@ -699,7 +708,16 @@ export class GamepadAdapter {
 
     /** Mentre hi hagi espectadors-jugadors, el cooperatiu s'ha de mantenir actiu encara que l'opció estigui apagada. */
     keepsCoOp(): boolean {
+        this.updateRemoteSlots();
         return this.hasRemotePlayers();
+    }
+
+    /** Batec (cada 2 s, des del relé): xCloud només sondeja els mandos quan en veu un, així que no es pot esperar la lectura. */
+    tick() {
+        if (this.remotes.size) {
+            this.updateRemoteSlots();
+            this.syncSlotPads();
+        }
     }
 
     /**
@@ -708,20 +726,71 @@ export class GamepadAdapter {
      * es dona per activat i es reintenta a cada lectura.
      */
     private enableCoOp(): boolean {
-        const toggle = (window as any).BX_EXPOSED?.toggleLocalCoOp;
+        const exposed = (window as any).BX_EXPOSED;
+        const toggle = exposed?.toggleLocalCoOp;
         if (typeof toggle !== 'function' || toggle.isStub) {
             return false;
         }
 
-        if (!this.coOpForced) {
-            this.coOpForced = true;
-            toggle(true);
-            this.diag('cooperatiu local activat');
-            Toast.show(t('local-co-op'), t('enabled'), { instant: true });
+        if (this.rebuilding) {
+            return exposed.localCoOpActive === true;
         }
 
-        return true;
+        // Es mira l'estat REAL, no si ho vam activar alguna vegada: en tornar a entrar a la partida xCloud crea un gestor de
+        // mandos nou amb el cooperatiu apagat, i amb el cooperatiu apagat tots els mandos van al jugador 1.
+        const now = performance.now();
+        if (exposed.localCoOpActive !== true && now - this.lastCoOpToggle > 1000) {
+            this.lastCoOpToggle = now;
+            const first = !this.coOpForced;
+            this.coOpForced = true;
+
+            // Un mando d'espectador anunciat amb el mode antic queda registrat com a jugador 1: s'esborra abans de commutar
+            this.slotPads.forEach(pad => {
+                if (pad.connected) {
+                    pad.connected = false;
+                    BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: pad });
+                }
+            });
+
+            toggle(true);
+
+            // El parche no reconnecta el mando buit de l'amfitrió (és «virtual»): es reanuncia aquí, abans dels d'espectador
+            if (this.standaloneConnected) {
+                BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: this.virtualGamepad });
+                BxEvent.dispatch(window, 'gamepadconnected', { gamepad: this.virtualGamepad });
+            }
+
+            this.diag('cooperatiu local activat');
+            first && Toast.show(t('local-co-op'), t('enabled'), { instant: true });
+        }
+
+        return exposed.localCoOpActive === true;
     }
+
+    private rebuilding = false;
+
+    /** El parche ha creat el gestor de mandos (toggleLocalCoOp ja no és la funció buida)? */
+    private coOpPatchAvailable(): boolean {
+        const toggle = (window as any).BX_EXPOSED?.toggleLocalCoOp;
+        return typeof toggle === 'function' && !toggle.isStub;
+    }
+    private lastCoOpToggle = 0;
+
+    /** xCloud ha canviat el mode de cooperatiu: els mandos d'espectador es desconnecten i es tornen a connectar per ordre de ranura. */
+    private reannounceSlotPads = (e: Event) => {
+        if (!(e as CustomEvent).detail) {
+            return; // cooperatiu apagat: s'espera que es torni a activar (enableCoOp ho fa a la propera lectura)
+        }
+
+        const pads = Array.from(this.slotPads.entries()).filter(([, pad]) => pad.connected).sort((x, y) => x[0] - y[0]);
+        for (const [, pad] of pads) {
+            pad._noToast = true;
+            BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: pad });
+            BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
+        }
+
+        pads.length && this.diag(`mandos d'espectador reanunciats (${pads.map(([slot]) => 'J' + (slot + 1)).join(', ')})`);
+    };
 
     /** Quan no queda cap espectador-jugador, es torna al valor que té configurat l'usuari. */
     private restoreCoOp() {
@@ -747,24 +816,29 @@ export class GamepadAdapter {
     }
 
     /**
-     * Crea, connecta i desconnecta els mandos virtuals dels jugadors 2..4 segons les ranures actuals. Un mando d'espectador
-     * NO s'anuncia a xCloud fins que el cooperatiu local està actiu: abans la consola el veuria com el primer mando i el
-     * tractaria com el jugador 1 (era el que passava amb el primer mòbil).
+     * Crea, connecta i desconnecta els mandos virtuals dels jugadors 2..4 segons les ranures actuals. El jugador 1 de
+     * l'amfitrió s'ha anunciat abans (syncStandalone): així la consola no pren el primer mòbil per jugador 1.
      */
     private syncSlotPads() {
         const wanted = new Set<number>();
         this.remoteSlots.forEach(slot => slot > 0 && wanted.add(slot));
 
+        let canAnnounce = false;
         if (wanted.size) {
-            if (!this.enableCoOp()) {
+            if (this.enableCoOp()) {
+                this.coOpWaitSince = 0;
+                canAnnounce = true;
+            } else {
+                // Cooperatiu encara no disponible (xCloud no ha creat el gestor): no s'anuncia res, perquè un mando anunciat amb el
+                // mode antic queda registrat com a jugador 1. Si passa de 3 s (el parche no s'ha pogut aplicar), s'anuncia igualment
+                // perquè almenys funcioni com a jugador 1.
                 this.coOpWaitSince ||= performance.now();
-                // No és un error: xCloud triga uns segons a tenir el gestor de mandos. Només s'avisa si s'allarga.
-                if (!this.warnedCoOp && performance.now() - this.coOpWaitSince > 8000) {
+                const waited = performance.now() - this.coOpWaitSince;
+                canAnnounce = waited > 3000 && !this.coOpPatchAvailable();
+                if (!this.warnedCoOp && waited > 8000) {
                     this.warnedCoOp = true;
                     Toast.show(t('local-co-op'), t('local-co-op-unavailable'), { instant: true });
                 }
-            } else {
-                this.coOpWaitSince = 0;
             }
         }
 
@@ -777,15 +851,42 @@ export class GamepadAdapter {
                     BxEvent.dispatch(window, 'gamepaddisconnected', { gamepad: pad });
                 }
                 this.slotPads.delete(slot);
-            } else if (this.coOpForced && !pad.connected) {
+            } else if (!pad.connected && canAnnounce) {
+                // Només s'arriba aquí amb el cooperatiu actiu (o, com a recurs, passats 3 s sense parche).
                 pad.connected = true;
                 pad.timestamp = performance.now();
-                this.diag(`jugador ${slot + 1} connectat (cooperatiu local actiu, mode: ${this.config.remoteMode})`);
+                this.diag(`jugador ${slot + 1} connectat (cooperatiu local: ${this.coOpForced ? 'actiu' : 'encara no'}, mode: ${this.config.remoteMode})`);
                 BxEvent.dispatch(window, 'gamepadconnected', { gamepad: pad });
             }
         }
 
         wanted.size || this.restoreCoOp();
+    }
+
+    private hadPhysical = false;
+    private rebuildTimer: number | null = null;
+
+    /** Torna a numerar els jugadors a xCloud (apaga i encén el cooperatiu local): els mandos es tornen a anunciar per índex. */
+    private scheduleCoOpRebuild() {
+        if (this.rebuildTimer !== null) {
+            return;
+        }
+
+        this.rebuildTimer = window.setTimeout(() => {
+            this.rebuildTimer = null;
+            const toggle = (window as any).BX_EXPOSED?.toggleLocalCoOp;
+            if (typeof toggle !== 'function' || toggle.isStub) {
+                return;
+            }
+
+            this.diag('mando físic nou: es refà l\'ordre dels jugadors');
+            this.rebuilding = true;
+            toggle(false);
+            window.setTimeout(() => {
+                this.rebuilding = false;
+                toggle(this.hasRemotePlayers() || !!getStreamPref(StreamPref.LOCAL_CO_OP_ENABLED)); // reanuncia els mandos (bx-coop-toggled)
+            }, 250);
+        }, 400);
     }
 
     clearRemotes() {
@@ -826,8 +927,8 @@ export class GamepadAdapter {
 
         bySlot.forEach((ids, slot) => {
             const pad = this.slotPads.get(slot);
-            if (!pad || !pad.connected) {
-                return; // cooperatiu encara no actiu: no s'exposa
+            if (!pad) {
+                return;
             }
 
             const states = this.activeRemoteStates(slot);

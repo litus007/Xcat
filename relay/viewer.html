@@ -242,9 +242,13 @@ function createPeer() {
   pc.onicecandidate = e => {
     if (e.candidate && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'signal', data: { ...e.candidate.toJSON(), sid: currentSid } }));
   };
+  // L'amfitrió envia l'àudio i el vídeo en fluxos separats (si van junts, Chromium retarda el vídeo per sincronitzar-lo
+  // amb el buffer de l'àudio: ~70 ms de més). Aquí es ajunten en un sol flux local només per reproduir-los.
+  const mix = new MediaStream();
   pc.ontrack = e => {
     const v = $('v');
-    if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
+    mix.addTrack(e.track);
+    if (v.srcObject !== mix) v.srcObject = mix;
     try { e.receiver.jitterBufferTarget = bufTarget; } catch (_) {}
     try { e.receiver.playoutDelayHint = 0; } catch (_) {}   // mínima latència de reproducció
     startPlayback();
@@ -343,7 +347,7 @@ $('barHandle').addEventListener('click', () => {
 if (params.get('host')) $('bFs').classList.add('hidden');
 
 // ------------------------------------------------------------ Entrada: mando físic, tàctil i teclat
-const touch = { b: new Array(17).fill(0), a: [0, 0, 0, 0] };
+const touch = { b: new Array(17).fill(0), l: new Array(17).fill(0), a: [0, 0, 0, 0] };   // l = «latch»: tocs que s'han de veure almenys en un fotograma
 const keys = { b: new Array(17).fill(0), a: [0, 0, 0, 0] };
 let touchPadOn = matchMedia('(pointer: coarse)').matches;
 let padManual = false;   // l'usuari ha tocat el botó 🎮: deixa de manar la detecció automàtica del mando físic
@@ -416,7 +420,8 @@ function buildFrame() {
   const T = cfg.srcTouch === false ? { b: new Array(17).fill(0), a: [0, 0, 0, 0] } : touch, K = cfg.srcKeys === false ? { b: new Array(17).fill(0), a: [0, 0, 0, 0] } : keys;
   const f = new Uint8Array(FRAME), dv = new DataView(f.buffer);
   f[0] = 1;
-  for (let i = 0; i < 17; i++) f[1 + i] = Math.round(Math.max(p.b[i], T.b[i], K.b[i]) * 255);
+  for (let i = 0; i < 17; i++) f[1 + i] = Math.round(Math.max(p.b[i], T.b[i], T.l?.[i] || 0, K.b[i]) * 255);
+  if (T.l) T.l.fill(0);
   for (let i = 0; i < 4; i++) {
     let v = [p.a[i], T.a[i], K.a[i], mv[i]].reduce((m, x) => Math.abs(x) > Math.abs(m) ? x : m, 0);
     if (Math.abs(v) < 0.05) v = 0;
@@ -427,7 +432,7 @@ function buildFrame() {
 
 // Les ordres del mando surten pel canal de dades WebRTC (sense reintents: poca latència) si està obert; si no, pel relé.
 // Pel relé sempre va un «batec» cada segon perquè l'amfitrió sàpiga que seguim aquí.
-let inputDc = null, lastWs = 0;
+let inputDc = null, lastWs = 0, resend = 0;
 setInterval(() => {
   if (!joined) return;
   const dcOpen = inputDc && inputDc.readyState === 'open', wsOpen = ws?.readyState === 1;
@@ -435,11 +440,16 @@ setInterval(() => {
   const f = buildFrame(), now = performance.now();
   let changed = false;
   for (let i = 0; i < FRAME; i++) if (f[i] !== last[i]) { changed = true; break; }
-  if (changed || now - lastSent > 250) {   // canvi o "batec" cada 250 ms
+  // El canal de dades no reintenta (poca latència): si es perd el paquet d'un canvi, l'amfitrió no ho sabria fins al
+  // proper canvi o batec, i el botó semblava «premut però sense efecte». Per això cada canvi es repeteix 2 vegades més
+  // (a 8 ms i 16 ms; són 26 bytes) i el batec és de 80 ms. Repetir un estat és inofensiu: l'amfitrió el fixa, no l'acumula.
+  if (changed) resend = dcOpen ? 2 : 0;
+  if (changed || resend > 0 || now - lastSent > 80) {
+    if (!changed && resend > 0) resend--;
     if (dcOpen) {
       try { inputDc.send(f); } catch (_) { inputDc = null; wsOpen && ws.send(f); }
       if (wsOpen && now - lastWs > 1000) { ws.send(f); lastWs = now; }
-    } else { ws.send(f); lastWs = now; }
+    } else if (changed || now - lastWs > 250) { ws.send(f); lastWs = now; }
     last = f; lastSent = now;
   }
 }, 8);
@@ -498,7 +508,7 @@ function buildPad() {
     el.addEventListener('pointerdown', e => {
       e.preventDefault(); el.setPointerCapture(e.pointerId);
       if (latched) { touch.b[index] = touch.b[index] ? 0 : 1; el.classList.toggle('on', !!touch.b[index]); }
-      else { touch.b[index] = 1; el.classList.add('on'); }
+      else { touch.b[index] = 1; touch.l[index] = 1; el.classList.add('on'); }
       navigator.vibrate?.(8);
     });
     const up = () => { if (latched) return; touch.b[index] = 0; el.classList.remove('on'); };

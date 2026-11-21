@@ -34,7 +34,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
         async setRemoteDescription(d) { this.calls.push(['remote', d]); this.signalingState = 'stable'; }
         async addIceCandidate(c) { this.calls.push(['ice', c]); }
         getSenders() { return [{ track: { kind: 'video' }, getParameters: () => ({}), setParameters: async p => { this.params = p; } }]; }
-        async getStats() { const m = new Map(); m.set('o', { type: 'outbound-rtp', kind: 'video', qualityLimitationReason: this.limit || 'none' }); return m; }
+        async getStats() { const m = new Map(); m.set('o', { type: 'outbound-rtp', kind: 'video', qualityLimitationReason: this.limit || 'none', ...(this.encoder ? { encoderImplementation: this.encoder } : {}) }); return m; }
         createDataChannel(label, opts) { const dc = { label, opts, listeners: {}, binaryType: null, addEventListener(n, f) { (this.listeners[n] ||= []).push(f); }, emit(n, e) { (this.listeners[n] || []).forEach(f => f(e)); } }; (this.dcs ||= []).push(dc); return dc; }
         close() { this.closed = true; }
         fire(n) { (this.listeners[n] || []).forEach(f => f({})); }
@@ -54,7 +54,8 @@ function buildEnv(relayPort, prefsOverride = {}) {
     const source = { getReceivers: () => [{ track: { kind: 'video', readyState: 'live', id: 'v-orig' } }, { track: { kind: 'audio', readyState: 'live', id: 'a-orig' } }] };
     const pillEl = { addEventListener() {}, classList: { remove() {}, add() {} }, remove() { pillEl.removed = true; }, textContent: '' };
 
-    const win = { addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, performance, BX_EXPOSED: { toggleLocalCoOp: v => coopCalls.push(v) }, navigator: { getGamepads: () => [null, null, null, null] }, localStorage: (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })() };
+    const winListeners = {};
+    const win = { addEventListener(n, f) { (winListeners[n] ||= []).push(f); }, setTimeout, clearTimeout, setInterval, clearInterval, performance, BX_EXPOSED: { toggleLocalCoOp: v => { coopCalls.push(v); win.BX_EXPOSED.localCoOpActive = !!v; (winListeners['bx-coop-toggled'] || []).forEach(f => f({ detail: !!v })); } }, navigator: { getGamepads: () => [null, null, null, null] }, localStorage: (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })() };
     class XboxOriginWebSocket extends WebSocket {
         constructor(url) { super(url, { headers: { Origin: 'https://www.xbox.com' } }); }
     }
@@ -87,7 +88,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
     const { RelayHost } = load('relay/relay-host.ts');
     const adapter = adapterMod.GamepadAdapter.getInstance();
     adapter.install();
-    return { RelayHost, adapter, handlers, events, toasts, pcs, prefs, pillEl, coopCalls, audioInfo, rumbleHandler };
+    return { RelayHost, adapter, handlers, events, toasts, pcs, prefs, pillEl, coopCalls, audioInfo, rumbleHandler , winListeners };
 }
 
 const frame = (buttons = {}, axes = [0, 0, 0, 0]) => {
@@ -643,12 +644,12 @@ test('adaptació automàtica: si la codificació va limitada per CPU, es baixa l
     pc.limit = 'cpu';
     await until(() => pc.params.encodings[0].scaleResolutionDownBy > 1, 9000);
     assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1.5);
-    assert.equal(pc.params.degradationPreference, 'maintain-framerate');
+    assert.equal(pc.params.degradationPreference, 'maintain-resolution');
     env.handlers['state.stopped']();
     await relay.close();
 });
 
-test('per defecte la resolució és la de l\'amfitrió, però si la CPU va justa baixa resolució (no fotogrames)', async () => {
+test('codificador per CPU (o desconegut): 30 fps, sense deixar que Chromium degradi la resolució; si va just, baixa per graons', async () => {
     const relay = createRelay({ pin: '666777', discoveryPort: null });
     const port = await relay.listen(0, '127.0.0.1');
     const env = buildEnv(port);
@@ -661,15 +662,15 @@ test('per defecte la resolució és la de l\'amfitrió, però si la CPU va justa
     v.sendJson({ type: 'join', pin: '666777' });
     await v.json('joined'); await v.json('signal');
     const pc = env.pcs[0];
+    pc.encoder = 'libvpx';
     pc.connectionState = 'connected';
     pc.fire('connectionstatechange');
     await until(() => pc.params);
-    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1, 'al començar, la resolució original');
-    assert.equal(pc.params.degradationPreference, 'maintain-framerate', 'mai es sacrifiquen fotogrames');
+    assert.equal(pc.params.degradationPreference, 'maintain-resolution', 'amb CPU, Chromium no baixa la resolució pel seu compte (arribava a 320x180)');
+    assert.equal(pc.params.encodings[0].maxFramerate, 30);
     pc.limit = 'cpu';                       // la CPU no aguanta recodificar...
     await until(() => pc.params.encodings[0].scaleResolutionDownBy > 1, 9000);
     assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1.5, '...i baixa un graó de resolució');
-    assert.equal(pc.params.degradationPreference, 'maintain-framerate');
     env.handlers['state.stopped']();
     await relay.close();
 });
@@ -742,10 +743,24 @@ test('cooperatiu local: mentre xCloud no ha creat el gestor de mandos (funció b
     const announced = () => env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).length;
     const before = announced();
 
-    window.BX_EXPOSED.toggleLocalCoOp = v => env.coopCalls.push(v);  // xCloud ja ha creat el gestor
+    // xCloud ja ha creat el gestor; el parche, en commutar, avisa amb 'bx-coop-toggled' (aquí se simula)
+    window.BX_EXPOSED.toggleLocalCoOp = v => {
+        env.coopCalls.push(v);
+        window.BX_EXPOSED.localCoOpActive = !!v;
+        (env.winListeners['bx-coop-toggled'] || []).forEach(f => f({ detail: !!v }));
+    };
     navigator.getGamepads();
     assert.deepEqual(env.coopCalls, [true], 'ara sí que s\'activa');
     assert.equal(announced(), before + 1, 'el mando remot es torna a anunciar perquè xCloud el tracti com a jugador 2');
+    navigator.getGamepads();
+    assert.deepEqual(env.coopCalls, [true], 'amb el cooperatiu actiu no es torna a commutar a cada lectura');
+
+    // Algú (ajustos, ratolí/teclat) l'apaga mentre hi ha jugadors: es torna a encendre i es reanuncien els mandos remots
+    await new Promise(r => setTimeout(r, 1100));
+    window.BX_EXPOSED.toggleLocalCoOp(false);
+    navigator.getGamepads();
+    assert.deepEqual(env.coopCalls, [true, false, true], 'es torna a activar sol');
+    assert.equal(announced(), before + 2, 'i es reanuncia el mando remot');
 });
 
 test('toc ràpid del mòbil: el botó es manté premut un temps mínim perquè la consola no se\'l perdi entre dues lectures', async () => {
@@ -823,4 +838,52 @@ test('cada dispositiu tria el seu mando (pad-config): auto, jugador N o només m
 
     env.handlers['state.stopped']();
     await relay.close();
+});
+
+test('codificador per GPU: 60 fps i resolució original; si va just baixa resolució abans que fotogrames', async () => {
+    const relay = createRelay({ pin: '676767', discoveryPort: null });
+    const port = await relay.listen(0, '127.0.0.1');
+    const env = buildEnv(port);
+    env.RelayHost.getInstance().setup();
+    env.handlers['state.playing']();
+    await until(() => relay.hostConnected);
+
+    const v = await connect(port, { role: 'viewer', origin: `http://127.0.0.1:${port}` });
+    v.sendJson({ type: 'join', pin: '676767' });
+    await v.json('joined'); await v.json('signal');
+    const pc = env.pcs[0];
+    pc.encoder = 'MediaFoundationVideoEncodeAccelerator';
+    pc.connectionState = 'connected';
+    pc.fire('connectionstatechange');
+    await until(() => pc.params && pc.params.degradationPreference === 'maintain-framerate', 6000);
+    assert.equal(pc.params.encodings[0].maxFramerate, 60);
+    assert.equal(pc.params.encodings[0].scaleResolutionDownBy, 1);
+    env.handlers['state.stopped']();
+    await relay.close();
+});
+
+test('nova partida: xCloud crea un gestor de mandos nou amb el cooperatiu apagat i es torna a activar encara que ja s\'hagués activat abans (si no, tots els mandos són el jugador 1)', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'players' });
+    env.adapter.setRemoteInput(1, idle, noAxes);
+    navigator.getGamepads();
+    assert.deepEqual(env.coopCalls, [true]);
+    assert.equal(env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).length, 1);
+
+    // Gestor nou: torna a començar sense estat de cooperatiu (el valor antic no val)
+    window.BX_EXPOSED.localCoOpActive = undefined;
+    await new Promise(r => setTimeout(r, 1100));
+    navigator.getGamepads();
+    assert.deepEqual(env.coopCalls, [true, true], 'es torna a activar');
+    assert.equal(navigator.getGamepads()[1].index, 1, 'el segon jugador és el 2 (ranura 1), no el 1');
+});
+
+test('el mando d\'un espectador no s\'anuncia a xCloud abans d\'activar el cooperatiu (quedaria registrat com a jugador 1)', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'players' });
+    const calls = [];
+    const orig = window.BX_EXPOSED.toggleLocalCoOp;
+    window.BX_EXPOSED.toggleLocalCoOp = v => { calls.push(env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).length); orig(v); };
+    env.adapter.setRemoteInput(1, idle, noAxes);
+    navigator.getGamepads();
+    assert.deepEqual(calls, [0], 'en el moment d\'activar el cooperatiu encara no hi havia cap mando d\'espectador anunciat');
+    assert.equal(env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).length, 1, 'i després sí');
 });

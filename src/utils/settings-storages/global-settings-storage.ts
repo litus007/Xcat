@@ -478,6 +478,17 @@ export class GlobalSettingsStorage extends BaseSettingsStorage<GlobalPref> {
                 '540': '540p',
             },
         },
+        [GlobalPref.RELAY_FPS]: {
+            requiredVariants: 'full',
+            label: t('relay-fps'),
+            note: t('relay-fps-note'),
+            default: 'auto',
+            options: {
+                'auto': t('relay-fps-auto'),
+                '60': '60 fps',
+                '30': '30 fps',
+            },
+        },
         [GlobalPref.RELAY_BITRATE]: {
             requiredVariants: 'full',
             label: t('relay-bitrate'),
