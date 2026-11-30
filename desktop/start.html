@@ -7,217 +7,231 @@
 <style>
   :root {
     color-scheme: dark;
-    --g1: #9bf00b;      /* verd llima brillant */
-    --g2: #3fcf1d;
-    --g3: #107c10;      /* verd Xbox */
-    --g4: #063d0a;
+    --lime: #9bf00b;
+    --green: #107c10;
     --teal: #19e3b1;
-    --text: #f2fff0;
+    --text: #fff;
+    --muted: #9aa89a;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body {
-    margin: 0; overflow: hidden; color: var(--text);
-    background: #04200a;
-    font: 15px/1.4 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
+    margin: 0; overflow: hidden; color: var(--text); background: #000;
+    font: 15px/1.4 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* ---------- Fons animat ---------- */
+  /* ---------- Fons ---------- */
   #bg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  .rays {
-    position: fixed; inset: -40%; pointer-events: none; mix-blend-mode: screen; opacity: .55;
-    background:
-      conic-gradient(from 0deg at 50% 62%,
-        transparent 0 6%, rgba(190,255,120,.16) 8%, transparent 12%,
-        transparent 24%, rgba(190,255,120,.12) 27%, transparent 31%,
-        transparent 46%, rgba(190,255,120,.18) 49%, transparent 54%,
-        transparent 68%, rgba(190,255,120,.12) 71%, transparent 75%,
-        transparent 88%, rgba(190,255,120,.16) 91%, transparent 95%);
-    filter: blur(14px);
-    animation: spin 70s linear infinite; will-change: transform;
-  }
   .vignette {
     position: fixed; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse at 50% 45%, transparent 35%, rgba(0,18,4,.65) 100%);
+    background: radial-gradient(ellipse at 50% 40%, transparent 30%, rgba(0,0,0,.82) 100%);
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* ---------- Pantalla principal ---------- */
+  /* ---------- Estructura: tot ocupa la pantalla ---------- */
   main {
     position: relative; z-index: 2; height: 100%; overflow-y: auto; overflow-x: hidden;
-    display: flex; flex-direction: column; align-items: center;
-    gap: clamp(14px, 4.5vh, 46px);
-    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+    display: flex; flex-direction: column; gap: clamp(12px, 2.2vh, 26px);
+    padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
-  main > :first-child { margin-top: auto; }
-  main > :last-child { margin-bottom: auto; }
   main::-webkit-scrollbar { display: none; }
-  .brand { text-align: center; animation: rise .7s ease both; }
+
+  .brand { flex: none; text-align: center; }
   .brand h1 {
-    margin: 0; font-size: clamp(26px, min(5.2vw, 8vh), 52px); font-weight: 800; letter-spacing: .5px;
-    text-shadow: 0 4px 26px rgba(0,60,0,.65), 0 0 40px rgba(155,240,11,.35);
+    margin: 0; font-size: clamp(22px, min(4.6vw, 6.4vh), 42px); font-weight: 700;
+    letter-spacing: -.01em; line-height: 1.15;
   }
-  .brand h1 span { color: var(--g1); }
-  .brand p { margin: 4px 0 0; font-size: clamp(13px, 1.8vw, 18px); opacity: .85; }
-  /* A Android el "no tornis a mostrar" no existeix (no hi ha menú per recuperar-lo) */
-  body.android .skip { display: none; }
+  .brand p { margin: 4px 0 0; font-size: clamp(12px, 1.6vw, 16px); color: var(--muted); }
 
-  .choices {
-    --size: clamp(104px, min(23vw, 34vh), 250px);
-    display: flex; gap: clamp(22px, 7vw, 96px); align-items: flex-start; justify-content: center;
+  /* ---------- Les tres opcions ---------- */
+  .cards {
+    flex: 1 1 auto; min-height: 0;
+    width: min(1160px, 100%); margin: 0 auto;
+    display: grid; gap: clamp(10px, 1.4vh, 16px);
+    grid-auto-rows: 1fr;
   }
-  @media (orientation: portrait) { .choices { --size: clamp(120px, 38vw, 230px); gap: clamp(18px, 6vw, 60px); } }
-  .choice { display: flex; flex-direction: column; align-items: center; gap: 14px; width: var(--size); animation: rise .8s ease both; }
-  .choice:nth-child(2) { animation-delay: .12s; }
-  .choice .label { text-align: center; font-size: clamp(15px, 2vw, 22px); font-weight: 700; text-shadow: 0 2px 12px rgba(0,40,0,.7); }
-  .choice .label small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; opacity: .8; }
-
-  .orb {
-    position: relative; width: var(--size); height: var(--size); padding: 0; border: 0; border-radius: 50%;
-    cursor: pointer; color: inherit; display: grid; place-items: center;
-    transition: transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .25s ease, filter .25s ease;
+  .pick {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: clamp(8px, 1.6vh, 18px); width: 100%; height: 100%; min-height: 0;
+    padding: clamp(14px, 2.4vh, 28px) clamp(14px, 2vw, 26px);
+    border: 0; border-radius: 0; cursor: pointer; color: inherit; font: inherit; text-align: center;
+    background: #0d0d0d; box-shadow: inset 0 0 0 1px #262626;
+    transition: background .15s ease, box-shadow .15s ease;
     -webkit-tap-highlight-color: transparent;
   }
-  .orb.cloud {
-    background:
-      radial-gradient(circle at 32% 24%, rgba(255,255,255,.65) 0, rgba(255,255,255,.14) 22%, transparent 42%),
-      radial-gradient(circle at 50% 55%, #6fe23a 0, #2fb21d 48%, #0b6a10 100%);
-    box-shadow: 0 0 0 3px rgba(255,255,255,.35), 0 0 50px 8px rgba(120,235,40,.55), 0 20px 50px rgba(0,30,0,.6), inset 0 -18px 30px rgba(0,60,0,.45);
-  }
-  .orb.remote {
-    background:
-      radial-gradient(circle at 32% 24%, rgba(255,255,255,.55) 0, rgba(255,255,255,.12) 22%, transparent 42%),
-      radial-gradient(circle at 50% 55%, #1fb39a 0, #0b7a68 52%, #053a3a 100%);
-    box-shadow: 0 0 0 3px rgba(255,255,255,.3), 0 0 50px 8px rgba(25,227,177,.45), 0 20px 50px rgba(0,30,20,.6), inset 0 -18px 30px rgba(0,40,40,.5);
-  }
-  /* ones expansives */
-  .orb::before, .orb::after {
-    content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-    border: 2px solid rgba(255,255,255,.55); animation: ping 3.2s ease-out infinite; opacity: 0;
-  }
-  .orb::after { animation-delay: 1.6s; }
-  @keyframes ping { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(1.5); opacity: 0; } }
-  .orb svg { width: 68%; height: 68%; filter: drop-shadow(0 6px 10px rgba(0,30,0,.45)); transition: transform .3s ease; }
-  .orb:hover { transform: translateY(-8px) scale(1.05); filter: brightness(1.08); }
-  .orb:hover svg { transform: scale(1.06) rotate(-2deg); }
-  .orb:active { transform: translateY(-2px) scale(.98); }
-  .orb:focus-visible { outline: none; transform: translateY(-8px) scale(1.07); box-shadow: 0 0 0 5px #fff, 0 0 0 9px rgba(155,240,11,.8), 0 0 60px 14px rgba(155,240,11,.6); }
-  .orb:disabled { cursor: default; filter: grayscale(.6) brightness(.8); }
+  .pick:hover, .pick:focus-visible { outline: none; background: #141414; box-shadow: inset 0 0 0 3px var(--lime); }
+  .pick:active { background: #1c1c1c; }
+  .pick:disabled { cursor: default; opacity: .55; }
 
-  .skip {
-    position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; font-size: 13px; opacity: .85; cursor: pointer; user-select: none;
-    animation: rise 1s ease both;
+  .pick .ico {
+    flex: none; width: clamp(56px, min(21vw, 12vh), 116px); height: clamp(56px, min(21vw, 12vh), 116px);
+    display: grid; place-items: center; border-radius: 50%;
+  }
+  .pick .ico svg { width: 66%; height: 66%; }
+  .pick.cloud .ico { background: var(--green); }
+  .pick.consoles .ico { background: #000; box-shadow: inset 0 0 0 3px var(--green); }
+  .pick.net .ico { background: #04463a; }
+
+  .pick .txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .pick .title { font-size: clamp(16px, min(2.4vw, 3vh), 24px); font-weight: 700; line-height: 1.2; }
+  .pick .sub { font-size: clamp(12px, min(1.5vw, 2vh), 15px); color: var(--muted); }
+  .pick .tag {
+    margin-top: 2px; align-self: center; font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase;
+    color: #000; background: #ffd800; padding: 2px 8px;
   }
 
-  /* interruptor */
+  /* Pantalla ampla (PC, tauleta, tele apaisada): tres targetes contingudes i centrades, no tota l'alçada.
+     Va després de les regles base de .pick perquè les ha de poder sobreescriure. */
+  @media (min-width: 780px) {
+    main { justify-content: center; }
+    .cards {
+      flex: 0 0 auto; grid-template-columns: repeat(3, minmax(0, 1fr));
+      height: clamp(150px, 22vh, 230px);
+    }
+    /* Icona a l'esquerra i text a la dreta: la targeta queda ampla i baixa */
+    .pick {
+      flex-direction: row; justify-content: flex-start; text-align: left;
+      gap: clamp(12px, 1.4vw, 20px);
+      padding: clamp(12px, 1.8vh, 22px) clamp(14px, 1.6vw, 24px);
+    }
+    .pick .ico { width: clamp(52px, 4.6vw, 72px); height: clamp(52px, 4.6vw, 72px); }
+    .pick .txt { align-items: flex-start; }
+    .pick .title { font-size: clamp(17px, 1.5vw, 22px); }
+    .pick .sub { font-size: clamp(12px, 1vw, 14px); }
+  }
+
+  /* ---------- Peu ---------- */
+  .foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 22px; font-size: 13px; color: var(--muted); }
+  .skip { display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+  /* A Android no hi ha menú per recuperar aquesta pantalla: no s'amaga mai */
+  body.android .skip { display: none; }
+  .link {
+    display: inline-flex; align-items: center; gap: 8px;
+    border: 1px solid #4b4b4b; background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+    padding: 7px 14px; cursor: pointer; transition: color .15s ease, border-color .15s ease, opacity .3s ease;
+  }
+  .link svg { width: 15px; height: 15px; flex: none; }
+  .link:hover, .link:focus-visible { color: #fff; border-color: #fff; outline: none; }
+  .link:focus-visible { box-shadow: 0 0 0 3px var(--lime); }
+  body:not(.android) .link.classic { display: none; }
+  /* «Pantalla clàssica»: surt només després d'un temps sense cap entrada (el temporitzador l'encén el JS). Si l'app
+     s'ha penjat no arriba a sortir mai, així que mirar-la també diu si la pantalla encara respon. */
+  .link.classic { opacity: 0; visibility: hidden; pointer-events: none; }
+  .link.classic.show { opacity: 1; visibility: visible; pointer-events: auto; }
+
   .switch { position: relative; width: 42px; height: 24px; flex: none; }
   .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
-  .switch i { position: absolute; inset: 0; border-radius: 999px; background: rgba(255,255,255,.22); transition: background .2s; }
-  .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); transition: transform .2s; }
-  .switch input:checked + i { background: var(--g2); }
+  .switch i { position: absolute; inset: 0; background: #616161; }
+  .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; background: #fff; transition: transform .2s; }
+  .switch input:checked + i { background: var(--green); }
   .switch input:checked + i::after { transform: translateX(18px); }
   .switch input:focus-visible + i { outline: 2px solid #fff; outline-offset: 2px; }
-
-  @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 
   /* ---------- Panell de joc remot ---------- */
   .panel { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center;
     padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-    background: rgba(0,18,4,.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-  .panel.open { display: flex; animation: fade .25s ease both; }
+    background: rgba(0,0,0,.72); }
+  .panel.open { display: flex; animation: fade .2s ease both; }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
   .card {
-    width: min(700px, 100%); max-height: 100%; overflow: auto; border-radius: 26px; padding: 22px 24px 20px;
-    background: linear-gradient(160deg, rgba(20,60,26,.92), rgba(6,28,12,.94));
-    border: 1px solid rgba(160,255,120,.28);
-    box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 60px rgba(70,200,40,.18), inset 0 1px 0 rgba(255,255,255,.12);
-    animation: pop .35s cubic-bezier(.2,.9,.25,1.1) both;
+    width: min(700px, 100%); max-height: 100%; overflow: auto; border-radius: 0; padding: 22px 24px 20px;
+    background: #fff; color: #000; border-top: 4px solid var(--green); box-shadow: 0 30px 80px rgba(0,0,0,.6);
+    animation: pop .3s cubic-bezier(.2,.9,.25,1.1) both;
   }
-  @keyframes pop { from { opacity: 0; transform: translateY(26px) scale(.94); } to { opacity: 1; transform: none; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(22px) scale(.96); } to { opacity: 1; transform: none; } }
   .card::-webkit-scrollbar { width: 10px; }
-  .card::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 10px; }
+  .card::-webkit-scrollbar-thumb { background: #999; }
 
   .card header { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
-  .card header .ico { width: 58px; height: 58px; border-radius: 50%; flex: none; display: grid; place-items: center;
-    background: radial-gradient(circle at 32% 24%, rgba(255,255,255,.5), transparent 45%), radial-gradient(circle at 50% 55%, #1fb39a, #053a3a);
-    box-shadow: 0 0 22px rgba(25,227,177,.45); }
-  .card header .ico svg { width: 38px; height: 38px; }
-  .card h2 { margin: 0; font-size: 24px; }
-  .card header p { margin: 2px 0 0; opacity: .75; font-size: 14px; }
-  .icon-btn { margin-left: auto; width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; font-size: 20px; cursor: pointer; flex: none; }
-  .icon-btn:hover { background: rgba(255,255,255,.2); }
+  .card header .hico { width: 56px; height: 56px; flex: none; display: grid; place-items: center; background: var(--green); }
+  .card header .hico svg { width: 38px; height: 38px; }
+  .card h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+  .card header p { margin: 2px 0 0; color: #616161; font-size: 14px; }
+  .icon-btn { margin-left: auto; width: 42px; height: 42px; border: 0; background: #000; color: #fff; font-size: 20px; cursor: pointer; flex: none; }
+  .icon-btn:hover { background: #262626; }
 
   .sect { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 10px; font-weight: 600; letter-spacing: .3px; }
-  .chip { border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; }
-  .chip:hover { background: rgba(255,255,255,.2); }
-  .chip:disabled { opacity: .5; cursor: default; }
+  .chip { border: 1px solid #000; background: #fff; color: #000; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .chip:hover { background: #f2f2f2; text-decoration: underline; }
+  .chip:disabled { opacity: .5; cursor: default; text-decoration: none; }
 
   .hosts { display: grid; gap: 10px; }
-  .host { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 18px; cursor: pointer;
-    border: 2px solid transparent; background: rgba(255,255,255,.07); color: #fff; font: inherit; transition: background .2s, border-color .2s, transform .2s; }
-  .host:hover { background: rgba(255,255,255,.14); transform: translateX(3px); }
-  .host.sel { border-color: var(--g1); background: rgba(155,240,11,.14); }
-  .host .av { width: 46px; height: 46px; border-radius: 50%; flex: none; display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #052505;
-    background: radial-gradient(circle at 32% 24%, #eaffc8, #86e43a 60%, #3fae1d); }
+  .host { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 12px 14px; cursor: pointer;
+    border: 2px solid transparent; background: #f2f2f2; color: #000; font: inherit; }
+  .host:hover { box-shadow: inset 4px 0 0 var(--green); }
+  .host.sel { border-color: var(--green); background: #fff; }
+  .host .av { width: 46px; height: 46px; flex: none; display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #fff; background: var(--green); }
   .host .info { flex: 1; min-width: 0; }
   .host .info b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .host .info small { opacity: .75; }
-  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(0,0,0,.28); white-space: nowrap; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: #8aa; }
-  .dot.live { background: #4dff4d; box-shadow: 0 0 10px 2px rgba(77,255,77,.8); animation: blink 1.6s ease-in-out infinite; }
-  @keyframes blink { 50% { opacity: .45; } }
+  .host .info small { color: #616161; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .075em; text-transform: uppercase; padding: 4px 10px; background: #ffd800; color: #000; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; background: #999; }
+  .dot.live { background: var(--green); }
 
-  .scan { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 18px; background: rgba(255,255,255,.05); opacity: .9; }
+  .scan { display: flex; align-items: center; gap: 14px; padding: 14px; background: #f2f2f2; }
   .radar { position: relative; width: 34px; height: 34px; flex: none; }
-  .radar i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--g1); animation: ping 1.8s ease-out infinite; }
+  .radar i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--green); animation: ping 1.8s ease-out infinite; }
   .radar i:nth-child(2) { animation-delay: .9s; }
-  .radar::after { content: ""; position: absolute; left: 12px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: var(--g1); }
-  .empty { padding: 14px; border-radius: 18px; background: rgba(255,255,255,.05); opacity: .85; }
+  @keyframes ping { 0% { transform: scale(.100); opacity: .8; } 100% { transform: scale(1.35); opacity: 0; } }
+  .empty { padding: 14px; background: #f2f2f2; }
+  .hint { margin: 14px 0 0; color: #616161; font-size: 13px; line-height: 1.45; }
+  .host.con { cursor: default; }
+  .host.con:hover { box-shadow: none; }
+  .host .info .st { display: inline-block; margin-top: 5px; }
+  .st { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; background: #e6e6e6; color: #000; }
+  .st.on { background: var(--lime); }
+  .st.standby { background: #ffd800; }
 
-  .field { display: flex; align-items: center; gap: 12px; margin: 10px 0; padding: 4px 6px 4px 14px; border-radius: 16px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); }
-  .field:focus-within { border-color: var(--g1); box-shadow: 0 0 0 3px rgba(155,240,11,.2); }
-  .field span { flex: none; opacity: .8; font-size: 13px; min-width: 82px; }
-  .field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #fff; font: inherit; padding: 11px 8px; }
-  .field input::placeholder { color: rgba(255,255,255,.4); }
+  .field { display: flex; align-items: center; gap: 12px; margin: 10px 0; padding: 4px 6px 4px 14px; background: #f2f2f2; border-bottom: 3px solid #000; }
+  .field:focus-within { border-bottom-color: var(--green); }
+  .field span { flex: none; color: #616161; font-size: 13px; min-width: 82px; }
+  .field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #000; font: inherit; padding: 11px 8px; }
+  .field input::placeholder { color: #999; }
   .toggle { display: flex; align-items: center; gap: 14px; margin: 14px 4px; cursor: pointer; user-select: none; }
-  .toggle small { display: block; opacity: .7; font-size: 12.5px; }
+  .toggle small { display: block; color: #616161; font-size: 12.5px; }
 
-  .go { width: 100%; margin-top: 8px; border: 0; border-radius: 999px; padding: 15px 22px; font: inherit; font-size: 17px; font-weight: 700; color: #052505; cursor: pointer;
-    background: linear-gradient(180deg, #c2ff52, #6fe23a 55%, #3fb81d); box-shadow: 0 10px 30px rgba(90,220,40,.35), inset 0 1px 0 rgba(255,255,255,.6); transition: transform .2s, filter .2s; }
-  .go:hover { transform: translateY(-2px); filter: brightness(1.07); }
-  .go:disabled { filter: grayscale(.5); opacity: .7; cursor: default; transform: none; }
-  #msg { min-height: 1.5em; margin-top: 10px; text-align: center; color: #ffb4a8; }
-  #msg.ok { color: #c8ff8a; }
+  .go { width: 100%; margin-top: 8px; border: 0; padding: 15px 22px; font: inherit; font-size: 17px; font-weight: 900; text-transform: uppercase;
+    letter-spacing: .02em; color: #000; background: var(--lime); cursor: pointer; }
+  .go:hover { text-decoration: underline; }
+  .go:disabled { background: #c9e68a; cursor: default; text-decoration: none; }
+
+  /* Accions del panell de consoles: dos botons amb icona (web d'Xbox i login des del mòbil) */
+  .actions { display: grid; gap: 10px; margin-top: 10px; }
+  @media (min-width: 560px) { .actions { grid-template-columns: 1fr 1fr; } }
+  .action {
+    display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+    border: 2px solid #000; background: #fff; color: #000; padding: 13px 16px;
+    font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; text-align: left;
+  }
+  .action svg { width: 21px; height: 21px; flex: none; }
+  .action:hover { background: #f2f2f2; }
+  .action:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--lime); }
+  .action.primary { background: #000; color: #fff; }
+  .action.primary:hover { background: #262626; }
+  #msg, #cmsg { min-height: 1.5em; margin-top: 10px; text-align: center; color: #c10404; font-weight: 600; }
+  #msg.ok, #cmsg.ok { color: var(--green); }
 
   @media (prefers-reduced-motion: reduce) {
-    .rays, .orb::before, .orb::after, .dot.live { animation: none; }
-    .brand, .choice, .skip { animation: none; }
+    .pick, .dot.live { animation: none; }
   }
 </style>
 </head>
 <body>
 <canvas id="bg"></canvas>
-<div class="rays"></div>
 <div class="vignette"></div>
 
 <main>
   <div class="brand">
-    <h1>xCloud <span>Català</span></h1>
+    <h1>xCloud Català</h1>
     <p>Tria com vols jugar</p>
   </div>
 
-  <div class="choices">
-    <div class="choice">
-      <button class="orb cloud" id="play" aria-label="Xbox Cloud">
+  <div class="cards">
+    <button class="pick cloud" id="cloud">
+      <span class="ico" aria-hidden="true">
         <!-- Núvol amb mando -->
-        <svg viewBox="0 0 120 120" aria-hidden="true">
-          <defs>
-            <linearGradient id="cg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d4ffc0"/>
-            </linearGradient>
-          </defs>
-          <path d="M34 90C19 90 10 79 10 67C10 55 20 46 32 46C34 31 47 20 62 20C78 20 90 31 92 46C105 47 114 57 114 68C114 80 104 90 91 90Z" fill="url(#cg)"/>
+        <svg viewBox="0 0 120 120">
+          <path d="M34 90C19 90 10 79 10 67C10 55 20 46 32 46C34 31 47 20 62 20C78 20 90 31 92 46C105 47 114 57 114 68C114 80 104 90 91 90Z" fill="#fff"/>
           <g transform="translate(60 66)">
             <path d="M-23 -9h46c9 0 14 7 16 19l1.5 10c1 7-5 10-10 5l-8-8h-43l-8 8c-5 5-11 2-10-5l1.5-10c2-12 7-19 16-19z" fill="#0f6a12"/>
             <rect x="-19" y="-1.6" width="12" height="3.2" rx="1.2" fill="#d9ffc4"/>
@@ -225,64 +239,78 @@
             <circle cx="14" cy="-3.5" r="3" fill="#d9ffc4"/><circle cx="20" cy="2.5" r="3" fill="#d9ffc4"/>
             <circle cx="8" cy="2.5" r="3" fill="#d9ffc4" opacity=".7"/><circle cx="14" cy="8.5" r="3" fill="#d9ffc4" opacity=".7"/>
           </g>
-          <path d="M96 12l2.2 6.2 6.2 2.2-6.2 2.2L96 29l-2.2-6.2-6.2-2.2 6.2-2.2z" fill="#fff" opacity=".9"/>
-          <path d="M22 24l1.4 3.8 3.8 1.4-3.8 1.4L22 34.4l-1.4-3.8-3.8-1.4 3.8-1.4z" fill="#fff" opacity=".75"/>
         </svg>
-      </button>
-      <div class="label">Xbox Cloud<small>Jugar al núvol</small></div>
-    </div>
+      </span>
+      <span class="txt">
+        <span class="title">Núvol</span>
+        <span class="sub">Game Pass: juga sense consola</span>
+      </span>
+    </button>
 
-    <div class="choice">
-      <button class="orb remote" id="remote" aria-label="Joc remot">
-        <!-- Pantalla + mòbil + senyal -->
-        <svg viewBox="0 0 120 120" aria-hidden="true">
-          <defs>
-            <linearGradient id="mg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9fff0"/>
-            </linearGradient>
-          </defs>
-          <rect x="8" y="30" width="72" height="48" rx="7" fill="url(#mg)"/>
-          <rect x="14" y="36" width="60" height="36" rx="3.5" fill="#0b6a5c"/>
-          <path d="M44 56l-9-6v12z" fill="#b8ffe9" opacity=".0"/>
-          <circle cx="44" cy="54" r="9" fill="#19e3b1" opacity=".35"/>
-          <path d="M41 49.5l9 4.5-9 4.5z" fill="#eafff8"/>
-          <rect x="38" y="78" width="12" height="7" fill="url(#mg)"/>
-          <rect x="28" y="85" width="32" height="5" rx="2.5" fill="url(#mg)"/>
-          <rect x="76" y="50" width="32" height="58" rx="8" fill="url(#mg)" stroke="#0a5448" stroke-width="2"/>
-          <rect x="80" y="56" width="24" height="42" rx="3.5" fill="#0b6a5c"/>
-          <g transform="translate(92 80)">
-            <rect x="-8" y="-1" width="7" height="2" rx="1" fill="#b8ffe9"/><rect x="-5.5" y="-3.5" width="2" height="7" rx="1" fill="#b8ffe9"/>
-            <circle cx="5" cy="-2" r="2" fill="#b8ffe9"/><circle cx="8.5" cy="2" r="2" fill="#b8ffe9"/>
-          </g>
-          <circle cx="92" cy="104" r="1.8" fill="#0a5448"/>
-          <path d="M82 40a14 14 0 0 1 20 0" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/>
-          <path d="M86.5 34a8 8 0 0 1 11 0" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" opacity=".85"/>
-          <circle cx="92" cy="29" r="2.4" fill="#fff"/>
+    <button class="pick consoles" id="consoles">
+      <span class="ico" aria-hidden="true">
+        <!-- Consola + pantalla -->
+        <svg viewBox="0 0 120 120">
+          <rect x="8" y="26" width="104" height="62" rx="4" fill="#fff"/>
+          <rect x="15" y="33" width="90" height="48" fill="#0b2f0b"/>
+          <path d="M52 52l-10 7 10 7z" fill="#9bf00b"/>
+          <rect x="34" y="96" width="52" height="6" fill="#fff"/>
+          <circle cx="100" cy="92" r="4" fill="#9bf00b"/>
         </svg>
-      </button>
-      <div class="label">Joc remot<small>Unir-me a una partida de la xarxa</small></div>
-    </div>
+      </span>
+      <span class="txt">
+        <span class="title">Consoles</span>
+        <span class="sub">Les meves consoles i joc remot</span>
+      </span>
+    </button>
+
+    <button class="pick net" id="remote">
+      <span class="ico" aria-hidden="true">
+        <!-- Pantalla + senyal de xarxa local -->
+        <svg viewBox="0 0 120 120">
+          <path d="M34 40a30 30 0 0 1 52 0" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".85"/>
+          <path d="M46 48a16 16 0 0 1 28 0" fill="none" stroke="#b8ffe9" stroke-width="7" stroke-linecap="round"/>
+          <rect x="14" y="58" width="92" height="46" rx="4" fill="#fff"/>
+          <rect x="21" y="65" width="78" height="32" fill="#04463a"/>
+          <path d="M50 75l11 6-11 6z" fill="#b8ffe9"/>
+        </svg>
+      </span>
+      <span class="txt">
+        <span class="title">Xarxa local</span>
+        <span class="sub">Uneix-te a la partida d'un altre dispositiu</span>
+      </span>
+    </button>
   </div>
 
-  <label class="skip" title="Es pot recuperar des del menú «Pantalla d'inici»">
-    <span class="switch"><input type="checkbox" id="skip"><i></i></span>
-    No tornis a mostrar aquesta pantalla
-  </label>
+  <div class="foot">
+    <label class="skip" title="Es pot recuperar des del menú «Pantalla d'inici»">
+      <span class="switch"><input type="checkbox" id="skip"><i></i></span>
+      No tornis a mostrar aquesta pantalla
+    </label>
+    <!-- «Pantalla clàssica» no es veu de sortida: la mostra el temporitzador d'inactivitat -->
+    <button class="link classic" id="classic" title="Pantalla d'inici clàssica de l'extensió">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2.5" y="4" width="19" height="13" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M9 20.5h6M12 17v3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      Pantalla clàssica
+    </button>
+  </div>
 </main>
 
 <!-- Panell de joc remot -->
 <div class="panel" id="panel" aria-hidden="true">
   <div class="card" role="dialog" aria-labelledby="ptitle">
     <header>
-      <div class="ico">
+      <div class="hico">
         <svg viewBox="0 0 120 120" aria-hidden="true">
-          <rect x="8" y="30" width="72" height="48" rx="7" fill="#fff"/><rect x="14" y="36" width="60" height="36" rx="3.5" fill="#0b6a5c"/>
-          <rect x="76" y="50" width="32" height="58" rx="8" fill="#fff"/><rect x="80" y="56" width="24" height="42" rx="3.5" fill="#0b6a5c"/>
+          <rect x="8" y="30" width="72" height="48" rx="4" fill="#fff"/><rect x="14" y="36" width="60" height="36" fill="#0b6a5c"/>
+          <rect x="76" y="50" width="32" height="58" rx="4" fill="#fff"/><rect x="80" y="56" width="24" height="42" fill="#0b6a5c"/>
           <path d="M82 40a14 14 0 0 1 20 0" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
         </svg>
       </div>
       <div>
-        <h2 id="ptitle">Joc remot</h2>
+        <h2 id="ptitle">Xarxa local</h2>
         <p>Uneix-te a la partida d'un altre dispositiu de casa</p>
       </div>
       <button class="icon-btn" id="close" aria-label="Tanca">✕</button>
@@ -305,6 +333,53 @@
   </div>
 </div>
 
+<!-- Panell de consoles vinculades -->
+<div class="panel" id="cpanel" aria-hidden="true">
+  <div class="card" role="dialog" aria-labelledby="ctitle">
+    <header>
+      <div class="hico">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <rect x="8" y="26" width="104" height="62" rx="4" fill="#fff"/>
+          <rect x="15" y="33" width="90" height="48" fill="#0b2f0b"/>
+          <path d="M52 52l-10 7 10 7z" fill="#9bf00b"/>
+          <rect x="34" y="96" width="52" height="6" fill="#fff"/>
+          <circle cx="100" cy="92" r="4" fill="#9bf00b"/>
+        </svg>
+      </div>
+      <div>
+        <h2 id="ctitle">Les meves consoles</h2>
+        <p>Engega o connecta la teva Xbox directament</p>
+      </div>
+      <button class="icon-btn" id="cclose" aria-label="Tanca">✕</button>
+    </header>
+
+    <div class="sect"><span>Consoles vinculades</span></div>
+    <div class="hosts" id="clist"></div>
+
+    <p class="hint">La llista es desa quan obres la web d'Xbox des de l'app. Si encara no hi surt cap consola, obre-la i torna aquí: hi apareixeran amb l'estat (encesa, en espera o apagada).</p>
+
+    <div class="actions">
+      <button class="action primary" id="cweb">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2.5" y="4.5" width="19" height="12.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M8 21h8M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M10.8 8.4v4.8l4-2.4z" fill="currentColor"/>
+        </svg>
+        <span>Obre la web d'Xbox (consoles)</span>
+      </button>
+      <button class="action" id="login" title="La tele mostra un codi i un QR: inicia sessió des del mòbil o el PC">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="6" y="2.5" width="12" height="19" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M10 5.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <circle cx="12" cy="18" r="1.2" fill="currentColor"/>
+        </svg>
+        <span>Inicia sessió des del mòbil</span>
+      </button>
+    </div>
+    <div id="cmsg"></div>
+  </div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 // Si es mostra fora de l'app (previsualització al navegador) no hi ha API: es fan servir valors d'exemple
@@ -319,7 +394,11 @@ function androidApi() {
   return {
     scan: () => new Promise((resolve) => { pending = resolve; window.XcatAndroid.scan(); }),
     join: async (o) => { window.XcatAndroid.join(o.ip, o.port, !!o.padOnly, o.name || ''); return { ok: true }; },
-    play: async () => { window.XcatAndroid.play(); },
+    play: async (mode) => { window.XcatAndroid.play(mode === 'consoles' ? 'consoles' : 'cloud'); },
+    classic: async () => { window.XcatAndroid.classic(); },
+    login: async () => { window.XcatAndroid.login(); },
+    consoles: async () => { try { return JSON.parse(window.XcatAndroid.consoles() || '[]'); } catch (e) { return []; } },
+    launchConsole: async (id) => { window.XcatAndroid.launch(id); return { ok: true }; },
     getPrefs: async () => JSON.parse(window.XcatAndroid.getPrefs()),
   };
 }
@@ -327,11 +406,24 @@ const api = window.XcatStart || (window.XcatAndroid ? androidApi() : {
   scan: async () => [{ name: 'Sala (Android)', ip: '192.168.1.40', port: 8787, hostOnline: true }, { name: 'PC del menjador', ip: '192.168.1.22', port: 8787, hostOnline: false }],
   join: async () => ({ error: 'Previsualització: només funciona dins l\'app.' }),
   play: async () => {},
+  classic: async () => {},
+  login: async () => ({ error: 'Previsualització: només funciona dins de l\'app.' }),
+  // Previsualització al navegador: dades d'exemple
+  consoles: async () => [
+    { id: 'FD0011223344556', name: 'Xbox del menjador', state: 'On', type: 'XboxSeriesX' },
+    { id: 'FD00AABBCCDDEEF', name: 'Xbox de l\'habitació', state: 'ConnectedStandby', type: 'XboxOneX' },
+  ],
+  launchConsole: async () => ({ error: 'Previsualització: només funciona dins de l\'app.' }),
   getPrefs: async () => ({}),
 });
+// «Pantalla clàssica» és una pantalla de l'app d'Android: a l'escriptori no hi ha res a obrir, i el botó no ha de
+// sortir mai (abans sortia al cap de 12 s d'inactivitat i en prémer-lo petava: api.classic no existeix).
+const classicBtn = $('classic');
+if (!api.classic && classicBtn) classicBtn.remove();
+
 let selected = null;
 
-/* ================= Fons animat: ones verdes, raigs i partícules ================= */
+/* ================= Fons: ones verdes i partícules ================= */
 (function background() {
   const c = $('bg'), ctx = c.getContext('2d');
   let w = 0, h = 0, dpr = 1, raf = 0;
@@ -340,7 +432,7 @@ let selected = null;
   const lite = Math.min(innerWidth, innerHeight) < 600 || (navigator.hardwareConcurrency || 4) <= 4;
   const waves = Array.from({ length: lite ? 4 : 7 }, (_, i) => ({
     y: .22 + i * .10, amp: 34 + i * 12, len: .0016 + i * .00035, speed: .22 + i * .07, phase: i * 1.9,
-    thick: 120 + i * 26, color: i % 2 ? '130,255,60' : '60,220,90', alpha: .11 + (i % 3) * .035,
+    thick: 120 + i * 26, color: i % 2 ? '130,255,60' : '60,220,90', alpha: .09 + (i % 3) * .03,
   }));
   const orbs = Array.from({ length: lite ? 12 : 26 }, () => ({
     x: Math.random(), y: Math.random(), r: 6 + Math.random() * 26, v: .006 + Math.random() * .02, d: Math.random() * 6.28, a: .10 + Math.random() * .22,
@@ -357,7 +449,7 @@ let selected = null;
     t /= 1000;
     ctx.globalCompositeOperation = 'source-over';
     const g = ctx.createRadialGradient(w * .5, h * .4, 0, w * .5, h * .55, Math.max(w, h) * .85);
-    g.addColorStop(0, '#26b01f'); g.addColorStop(.42, '#0e7a14'); g.addColorStop(1, '#03260a');
+    g.addColorStop(0, '#1d8618'); g.addColorStop(.42, '#0a5610'); g.addColorStop(1, '#021806');
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
 
     ctx.globalCompositeOperation = 'lighter';
@@ -404,15 +496,19 @@ function openPanel() {
   $('panel').classList.add('open'); $('panel').setAttribute('aria-hidden', 'false');
   setMsg('');
   scan();
-  setTimeout(() => $('close').focus(), 50);
 }
 function closePanel() {
   $('panel').classList.remove('open'); $('panel').setAttribute('aria-hidden', 'true');
   $('remote').focus();
 }
 const panelOpen = () => $('panel').classList.contains('open');
-// Botó «enrere» d'Android: tanca el panell si és obert (retorna true); si no, l'app surt
-window.__xcatBack = () => { if (panelOpen()) { closePanel(); return true; } return false; };
+const consolesOpen = () => $('cpanel').classList.contains('open');
+// Botó «enrere» d'Android: tanca el panell obert (retorna true); si no, l'app surt
+window.__xcatBack = () => {
+  if (consolesOpen()) { closeConsoles(); return true; }
+  if (panelOpen()) { closePanel(); return true; }
+  return false;
+};
 
 function renderHosts(list) {
   const box = $('hosts');
@@ -456,13 +552,98 @@ async function scan() {
   $('rescan').disabled = false;
 }
 
+/* ================= Les meves consoles ================= */
+const CONSOLE_STATES = {
+  On: ['Encesa', 'on'],
+  Off: ['Apagada', ''],
+  ConnectedStandby: ['En espera', 'standby'],
+  Unknown: ['Desconeguda', ''],
+};
+
+function setCMsg(t, ok) { const m = $('cmsg'); m.textContent = t || ''; m.className = ok ? 'ok' : ''; }
+
+function renderConsoles(list) {
+  const box = $('clist');
+  box.textContent = '';
+  if (!list || !list.length) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = 'Encara no s\'ha desat cap consola. Obre la web d\'Xbox des de l\'app i la llista apareixerà aquí.';
+    box.appendChild(d);
+    return;
+  }
+  for (const c of list) {
+    const row = document.createElement('div');
+    row.className = 'host con';
+    const av = document.createElement('div');
+    av.className = 'av';
+    av.textContent = String(c.name || '?').trim().charAt(0).toUpperCase();
+    const info = document.createElement('div');
+    info.className = 'info';
+    const nm = document.createElement('b');
+    nm.textContent = c.name || 'Consola';
+    const meta = CONSOLE_STATES[c.state] || CONSOLE_STATES.Unknown;
+    const st = document.createElement('span');
+    st.className = 'st ' + meta[1];
+    st.textContent = meta[0];
+    info.append(nm, st);
+    const go = document.createElement('button');
+    go.className = 'chip';
+    go.textContent = 'Connecta';
+    go.onclick = async () => {
+      go.disabled = true;
+      setCMsg('Connectant amb ' + (c.name || 'la consola') + '…', true);
+      let r = null;
+      try { r = await api.launchConsole(c.id); } catch (_) {}
+      go.disabled = false;
+      if (r && r.error) setCMsg(r.error);
+    };
+    row.append(av, info, go);
+    box.appendChild(row);
+  }
+}
+
+/** Torna a llegir la llista desada: la sonda la renova en iniciar sessió i el panell la llegeix en obrir-se. */
+async function loadConsoles() {
+  let list = [];
+  try { list = await api.consoles(); } catch (_) {}
+  if (consolesOpen()) renderConsoles(list);
+}
+
+async function openConsoles() {
+  const p = $('cpanel');
+  p.classList.add('open');
+  p.setAttribute('aria-hidden', 'false');
+  setCMsg('');
+  $('clist').innerHTML = '<div class="scan"><div class="radar"><i></i><i></i></div><div>Llegint les consoles desades…</div></div>';
+  await loadConsoles();
+  // El focus va dins del panell: si no, Intro activaria la targeta del darrere
+  (box_firstButton() || $('cclose')).focus();
+}
+
+function box_firstButton() { return $('clist').querySelector('button'); }
+
+function closeConsoles() {
+  $('cpanel').classList.remove('open');
+  $('cpanel').setAttribute('aria-hidden', 'true');
+  $('consoles').focus();
+}
+
+$('cclose').onclick = closeConsoles;
+$('cpanel').addEventListener('mousedown', e => { if (e.target === $('cpanel')) closeConsoles(); });
+$('cweb').onclick = () => { setCMsg('Obrint la web d\'Xbox…', true); api.play('consoles', $('skip').checked); };
+
 $('rescan').onclick = scan;
 $('close').onclick = closePanel;
 $('panel').addEventListener('mousedown', e => { if (e.target === $('panel')) closePanel(); });
 $('addr').addEventListener('input', () => { selected = null; document.querySelectorAll('.host').forEach(x => x.classList.remove('sel')); });
 
-$('play').onclick = () => api.play($('skip').checked);
+/* ================= Les tres opcions ================= */
+$('cloud').onclick = () => api.play('cloud', $('skip').checked);
+$('consoles').onclick = openConsoles;
 $('remote').onclick = openPanel;
+if (classicBtn) classicBtn.onclick = () => api.classic();
+$('login').onclick = () => api.login();
 
 $('join').onclick = async () => {
   let ip, port;
@@ -484,37 +665,125 @@ $('join').onclick = async () => {
   if (r && r.error) setMsg(r.error);
 };
 
-/* ================= Teclat i mando ================= */
+/* ================= Teclat, comandament de la tele i mando ================= */
+/** Botons i camps que es veuen i poden rebre el focus. Amb un panell obert, només els del panell. */
+function focusables() {
+  const scope = consolesOpen() ? $('cpanel') : panelOpen() ? $('panel') : document.body;
+  return [...scope.querySelectorAll('button, input, [tabindex]')].filter(el => {
+    if (el.disabled || el.tabIndex < 0 || !el.getClientRects().length) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none';
+  });
+}
+
+const ARROWS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+const AXIS = { left: ['x', -1], right: ['x', 1], up: ['y', -1], down: ['y', 1] };
+
+/**
+ * Mou el focus a l'element més proper en aquella direcció (i dona la volta al final de la fila).
+ * Amb el comandament de la tele les fletxes no mouen el focus tot sol: Chromium no fa navegació espacial, i sense
+ * això els botons del peu («Pantalla clàssica») i els dels panells quedaven fora de l'abast.
+ */
+function moveFocus(dir) {
+  const list = focusables();
+  const cur = document.activeElement;
+  if (!cur || !list.includes(cur)) { if (list[0]) list[0].focus(); return list.length > 0; }
+
+  const r = cur.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const [axis, sign] = AXIS[dir];
+
+  const nearest = (wrap) => {
+    let best = null, bestScore = Infinity;
+    for (const el of list) {
+      if (el === cur) continue;
+      const b = el.getBoundingClientRect();
+      const dx = b.left + b.width / 2 - cx, dy = b.top + b.height / 2 - cy;
+      const ahead = (axis === 'x' ? dx : dy) * sign;
+      const across = axis === 'x' ? Math.abs(dy) : Math.abs(dx);
+      const along = wrap ? -ahead : ahead;
+      if (along <= 1) continue;          // només el que queda endavant (o al darrere, si dona la volta)
+      const score = along + across * 2.5; // es prefereix el de la mateixa fila o columna
+      if (score < bestScore) { bestScore = score; best = el; }
+    }
+    return best;
+  };
+
+  const target = nearest(false) || nearest(true);
+  if (!target) return false;
+  target.focus();
+  return true;
+}
+
 addEventListener('keydown', e => {
-  if (e.key === 'Escape' && panelOpen()) { closePanel(); return; }
-  if (panelOpen()) return;
-  if (e.key === 'ArrowLeft') $('play').focus();
-  if (e.key === 'ArrowRight') $('remote').focus();
+  if (e.key === 'Escape') {
+    if (consolesOpen()) { closeConsoles(); return; }
+    if (panelOpen()) { closePanel(); return; }
+    return;
+  }
+  const dir = ARROWS[e.key];
+  if (!dir) return;
+  // Als camps de text les fletxes han de moure el cursor, no el focus
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (moveFocus(dir)) e.preventDefault();
 });
 
 (function gamepadNav() {
-  const prev = { l: false, r: false, a: false, b: false };
+  const prev = {};
   function poll() {
-    let l = false, r = false, a = false, b = false;
+    const held = { left: false, right: false, up: false, down: false };
+    let a = false, b = false;
     for (const p of (navigator.getGamepads ? navigator.getGamepads() : [])) {
       if (!p || !p.connected) continue;
-      l = l || !!p.buttons[14]?.pressed || p.axes[0] < -.6;
-      r = r || !!p.buttons[15]?.pressed || p.axes[0] > .6;
-      a = a || !!p.buttons[0]?.pressed;
-      b = b || !!p.buttons[1]?.pressed;
+      const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+      const pressed = i => !!(p.buttons[i] && p.buttons[i].pressed);
+      held.left = held.left || pressed(14) || ax < -.6;
+      held.right = held.right || pressed(15) || ax > .6;
+      held.up = held.up || pressed(12) || ay < -.6;
+      held.down = held.down || pressed(13) || ay > .6;
+      a = a || pressed(0);
+      b = b || pressed(1);
     }
-    if (!panelOpen()) {
-      if (l && !prev.l) $('play').focus();
-      if (r && !prev.r) $('remote').focus();
-      if (a && !prev.a && document.activeElement && document.activeElement.classList.contains('orb')) document.activeElement.click();
-    } else if (b && !prev.b) {
-      closePanel();
+
+    let touched = false;
+    for (const dir of ['left', 'right', 'up', 'down']) {
+      if (held[dir] && !prev[dir]) { moveFocus(dir); touched = true; }
+      prev[dir] = held[dir];
     }
-    prev.l = l; prev.r = r; prev.a = a; prev.b = b;
+    if (a && !prev.a) {
+      const el = document.activeElement;
+      if (el && typeof el.click === 'function') el.click();
+      touched = true;
+    }
+    prev.a = a;
+    if (b && !prev.b) {
+      if (consolesOpen()) closeConsoles();
+      else if (panelOpen()) closePanel();
+      touched = true;
+    }
+    prev.b = b;
+    if (touched) idleReset();
     requestAnimationFrame(poll);
   }
   requestAnimationFrame(poll);
 })();
+
+/* ================= «Pantalla clàssica» si la tele queda quieta ================= */
+// El botó surt després d'un temps sense cap entrada (comandament, mando o ratolí). Si l'app s'ha penjat el
+// temporitzador no arriba a córrer i el botó no apareix mai: així se sap que el problema és l'app i no la pantalla.
+// Un cop surt es queda: si s'amagués en prémer una fletxa, no s'hi podria arribar mai amb el comandament.
+const IDLE_MS = 12000;
+let idleTimer = 0;
+function idleReset() {
+  const b = $('classic');
+  if (!b || b.classList.contains('show')) return;
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => b.classList.add('show'), IDLE_MS);
+}
+addEventListener('keydown', idleReset);
+addEventListener('pointerdown', idleReset);
+idleReset();
 
 (async () => {
   try {
@@ -522,7 +791,14 @@ addEventListener('keydown', e => {
     $('name').value = prefs.deviceName || '';
     $('padonly').checked = !!prefs.padOnly;
   } catch (_) {}
-  $('play').focus();
+  // La pantalla es pot obrir amb el panell «Les meves consoles» ja obert: des del menú de l'app de PC
+  // (ancoratge #consoles) i, a Android, en tornar d'iniciar sessió (`?consoles=1`, que hi posa StartWebActivity).
+  // La llista es llegeix en obrir el panell, així que hi surt la de la sessió nova.
+  if (location.hash === '#consoles' || new URLSearchParams(location.search).get('consoles') === '1') {
+    openConsoles();
+  } else {
+    $('cloud').focus();
+  }
 })();
 </script>
 </body>

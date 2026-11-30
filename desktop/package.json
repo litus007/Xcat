@@ -21,6 +21,7 @@
       "main.mjs",
       "preload.cjs",
       "start.html",
+      "consoles-probe.js",
       "icon.png",
       "icon.ico",
       {
