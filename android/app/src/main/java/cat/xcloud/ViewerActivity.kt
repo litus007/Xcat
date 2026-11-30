@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -219,6 +220,17 @@ class ViewerActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (webView != null) leaveViewer() else super.onBackPressed()
+    }
+
+    /** Tecla de menú / ajustos / info del comandament de la tele: obre el menú del visor (⚙ 🎮 ✖). */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val wv = webView
+        if (wv != null && (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS || keyCode == KeyEvent.KEYCODE_INFO)) {
+            wv.evaluateJavascript("window.__xcatMenu && window.__xcatMenu()", null)
+            return true
+        }
+
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onPause() { super.onPause(); webView?.onPause(); wifiKeeper.release() }

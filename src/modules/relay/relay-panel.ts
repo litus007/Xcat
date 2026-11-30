@@ -1,7 +1,7 @@
 import qrcode from "qrcode-generator";
 import { CE } from "@utils/html";
 
-export type PanelViewer = { id: number; name: string; padOnly: boolean; choice: string; player: number | null; active: boolean };
+export type PanelViewer = { id: number; name: string; padOnly: boolean; choice: string; player: number | null; active: boolean; p1: 'open' | 'pending' | 'granted' | null };
 export type PanelState = {
     pin: string;
     urls: string[];
@@ -11,30 +11,32 @@ export type PanelState = {
     encoder: string;                    // «GPU (H264)», «CPU» o buit si encara no es sap
     onKick: (id: number) => void;
     onSetPad: (id: number, choice: string) => void;
+    p1Mode: string;                     // 'open' | 'ask'
+    onGrantP1: (id: number | null) => void;
     onIdentify: (id: number) => void;
     clip?: { enabled: boolean; save: () => void; seconds: () => number };
 };
 
 const STYLE_ID = 'bx-relay-panel-style';
 const CSS = `
-#bx-relay-panel{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.82);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:24px 12px;font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#fff}
-#bx-relay-panel .card{background:#161616;border:1px solid #fff3;border-radius:12px;max-width:640px;width:100%;padding:16px 18px}
-#bx-relay-panel h2{margin:0 0 4px;font-size:20px}
+#bx-relay-panel{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.78);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:24px 12px;font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;color:#000}
+#bx-relay-panel .card{background:#fff;color:#000;border:0;border-top:4px solid #107c10;border-radius:0;max-width:640px;width:100%;padding:16px 18px}
+#bx-relay-panel h2{margin:0 0 4px;font-size:24px;font-weight:700;letter-spacing:-.01em}
 #bx-relay-panel h3{margin:16px 0 6px;font-size:15px}
-#bx-relay-panel .muted{opacity:.7}
+#bx-relay-panel .muted{color:#616161}
 #bx-relay-panel .pin{font:700 30px ui-monospace,Consolas,monospace;letter-spacing:6px;margin:6px 0}
 #bx-relay-panel .qrs{display:flex;flex-wrap:wrap;gap:18px;margin-top:8px}
-#bx-relay-panel .qr{background:#fff;color:#000;border-radius:10px;padding:10px;text-align:center;width:190px}
+#bx-relay-panel .qr{background:#fff;color:#000;border:1px solid #d9d9d9;border-radius:0;padding:10px;text-align:center;width:190px}
 #bx-relay-panel .qr svg{width:100%;height:auto;display:block}
 #bx-relay-panel .qr b{display:block;margin-bottom:4px}
 #bx-relay-panel .qr small{display:block;opacity:.7;margin-top:4px}
-#bx-relay-panel button{background:#107c10;color:#fff;border:0;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
-#bx-relay-panel button.ghost{background:#333}
-#bx-relay-panel .v{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid #fff2}
+#bx-relay-panel button{background:#000;color:#fff;border:0;border-radius:0;padding:6px 12px;font:inherit;font-weight:700;text-transform:uppercase;cursor:pointer}
+#bx-relay-panel button.ghost{background:#f2f2f2;color:#000}
+#bx-relay-panel .v{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid #d9d9d9}
 #bx-relay-panel details{margin:8px 0}
 #bx-relay-panel summary{cursor:pointer;font-weight:600}
-#bx-relay-panel select{background:#222;color:#fff;border:1px solid #fff4;border-radius:6px;padding:4px}
-#bx-relay-panel code{background:#0008;padding:1px 5px;border-radius:4px;word-break:break-all}
+#bx-relay-panel select{background:#fff;color:#000;border:1px solid #000;border-radius:0;padding:4px}
+#bx-relay-panel code{background:#f2f2f2;padding:1px 5px;border-radius:0;word-break:break-all}
 `;
 
 /**
@@ -162,11 +164,26 @@ export class RelayPanel {
             $sel.value = v.choice;
             $sel.addEventListener('change', () => state.onSetPad(v.id, $sel.value));
 
+            const p1Text = v.p1 === 'pending' ? ' · ✋ espera el teu permís' : v.p1 === 'granted' ? ' · ✔ controla amb tu' : '';
             const who = v.player === null ? '…' : v.player === 0 ? 'no controla cap jugador' : `és el jugador ${v.player}`;
+
+            // Mode «cal permís»: botó per donar o retirar el control del jugador 1 (només un espectador alhora)
+            const buttons: HTMLElement[] = [$sel];
+            if (v.p1 === 'pending' || v.p1 === 'granted') {
+                const granted = v.p1 === 'granted';
+                const $grant = CE('button', granted ? { class: 'ghost' } : {}, granted ? '✋ Retira el control' : '✔ Dona el control del J1');
+                $grant.addEventListener('click', () => state.onGrantP1(granted ? null : v.id));
+                buttons.push($grant);
+            }
+            buttons.push($id, $kick);
+
             card.appendChild(CE('div', { class: 'v', style: 'flex-wrap:wrap;gap:6px' },
-                CE('span', {}, `${v.active ? '🟢' : '⚪'} ${v.padOnly ? '🎮' : '📺'} ${v.name || 'Dispositiu ' + v.id}${v.padOnly ? ' · només mando' : ''} · ${who}`),
-                CE('span', { style: 'display:flex;gap:6px;align-items:center' }, $sel, $id, $kick),
+                CE('span', {}, `${v.active ? '🟢' : '⚪'} ${v.padOnly ? '🎮' : '📺'} ${v.name || 'Dispositiu ' + v.id}${v.padOnly ? ' · només mando' : ''} · ${who}${p1Text}`),
+                CE('span', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' }, ...buttons),
             ));
+        }
+        if (state.p1Mode === 'ask') {
+            card.appendChild(CE('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '✋ Control del jugador 1 amb permís: només un espectador alhora el controla amb tu. En donar-lo a un altre, es retira a l\'anterior.'));
         }
         if (state.viewers.length) {
             card.appendChild(CE('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '🟢 = envia ordres ara mateix. Si dos dispositius repeteixen el mateix mando (p. ex. un mando Bluetooth connectat a tots dos), prem «Identifica» per saber quin és i posa\'n un en «Només mira» o canvia-li el jugador.'));

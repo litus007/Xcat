@@ -168,7 +168,14 @@ export class RelayHost {
                 choice: String(this.adapter.getRemoteChoice(id)),
                 player: this.adapter.playerOf(id) ?? null,
                 active: this.adapter.isRemoteActive(id),
+                p1: this.adapter.p1Status(id),
             })),
+            p1Mode: String(getGlobalPref(GlobalPref.RELAY_P1_CONTROL)),
+            onGrantP1: id => {
+                this.adapter.grantP1(id);
+                this.pushPadStates();
+                this.showPill(false, true);
+            },
             encoderReport: this.encoderReport,
             encoder: this.hwEncoder === null ? '' : this.hwEncoder ? `GPU (${(this.hwCodecMime || '').replace('video/', '')})` : 'CPU',
             onKick: id => this.send({ type: 'kick', id }),
@@ -199,16 +206,35 @@ export class RelayHost {
         return names.map(list => list.join(' + '));
     }
 
+    private p1Notified = new Set<number>();
+
+    /** Avisa l'amfitrió (una sola vegada per espectador) que algú espera el permís per controlar el jugador 1. */
+    private notifyP1Requests() {
+        this.viewers.forEach((v, id) => {
+            if (this.adapter.p1Status(id) === 'pending') {
+                if (!this.p1Notified.has(id)) {
+                    this.p1Notified.add(id);
+                    Toast.show(t('relay-p1'), t('relay-p1-request', { name: v.name || `Dispositiu ${id}` }), { instant: true });
+                }
+            } else {
+                this.p1Notified.delete(id);
+            }
+        });
+
+        Array.from(this.p1Notified).forEach(id => !this.viewers.has(id) && this.p1Notified.delete(id));
+    }
+
     /** Diu a cada espectador quin jugador és (només quan canvia): així el visor mostra «Jugador 2» i es veu si hi ha un error. */
     private pushPadStates(force = false) {
         if (!this.active || !this.ws) {
             return;
         }
 
+        this.notifyP1Requests();
         const players = this.playersOverview();
         const mode = String(getGlobalPref(GlobalPref.RELAY_VIEWER_MODE));
         this.viewers.forEach((_v, id) => {
-            const msg = { type: 'pad-state', choice: this.adapter.getRemoteChoice(id), player: this.adapter.playerOf(id) ?? null, mode, players };
+            const msg = { type: 'pad-state', choice: this.adapter.getRemoteChoice(id), player: this.adapter.playerOf(id) ?? null, p1: this.adapter.p1Status(id), mode, players };
             const key = JSON.stringify(msg);
             if (force || this.padStateSent.get(id) !== key) {
                 this.padStateSent.set(id, key);

@@ -20,6 +20,7 @@ import android.widget.Toast
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
@@ -42,6 +43,10 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
     private val relay = RelayServer(Build.MODEL ?: "Android", {
         activity.assets.open("relay-viewer.html").use { it.readBytes() }
     })
+
+    /** L'script s'adapta a Google TV (p. ex. no mostra el mando digital tàctil). */
+    @JavascriptInterface
+    fun isTv(): Boolean = UiKit.isTv(activity)
 
     @JavascriptInterface
     fun startRelayServer(): Int {
@@ -212,6 +217,44 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
     @JavascriptInterface
     fun createConsoleShortcut(serverId: String, deviceName: String, optionsJson: String) {
         pinShortcut("console-$serverId", deviceName, "https://www.xbox.com/en-US/play/consoles/launch/$serverId")
+    }
+
+    /** La sonda ha trobat testimoni de sessió: rearma el salt automàtic al codi (MainActivity.signedIn). */
+    @JavascriptInterface
+    fun onSignedIn() {
+        activity.signedIn()
+    }
+
+    /**
+     * Llista de consoles de la sonda (assets/consoles-probe.js): la desa perquè la pantalla d'inici la pugui mostrar.
+     * Si la lectura és buida no es toca la que ja teníem (pot ser un error temporal d'xHome).
+     */
+    @JavascriptInterface
+    fun saveConsoles(json: String) {
+        try {
+            val list = JSONArray(json)
+            val clean = JSONArray()
+            for (i in 0 until minOf(list.length(), 20)) {
+                val item = list.optJSONObject(i) ?: continue
+                val id = item.optString("id", "")
+                if (!Regex(MainActivity.SERVER_ID).matches(id)) continue
+                clean.put(
+                    JSONObject()
+                        .put("id", id)
+                        .put("name", item.optString("name", "Consola").take(60))
+                        .put("state", item.optString("state", "Unknown").take(24))
+                        .put("type", item.optString("type", "").take(24))
+                )
+            }
+            if (clean.length() == 0) return
+            activity.getSharedPreferences("xcat", Context.MODE_PRIVATE).edit()
+                .putString("consoles", clean.toString())
+                .apply()
+            // La llista ja és la nova: si la sessió s'ha iniciat amb codi, MainActivity torna a la pantalla d'inici
+            activity.consolesSaved()
+        } catch (e: Exception) {
+            // JSON inesperat: es manté la llista anterior
+        }
     }
 
     private fun pinShortcut(id: String, label: String, url: String) {

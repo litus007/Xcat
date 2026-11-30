@@ -21,6 +21,7 @@ import { RemotePlayManager } from "@/modules/remote-play-manager";
 import { onHistoryChanged, patchHistoryMethod } from "@utils/history";
 import { disableAdobeAudienceManager, patchAudioContext, patchCanvasContext, patchMeControl, patchPointerLockApi, patchRtcCodecs, patchRtcPeerConnection, patchVideoApi } from "@utils/monkey-patches";
 import { AppInterface, STATES, SCRIPT_VERSION } from "@utils/global";
+import { SettingsDialog } from "@modules/ui/dialog/settings-dialog";
 import { BxLogger } from "@utils/bx-logger";
 import { GameBar } from "./modules/game-bar/game-bar";
 import { ScreenshotManager } from "./utils/screenshot-manager";
@@ -79,6 +80,8 @@ if (AppInterface) {
     window.setTimeout(() => showAndroidDiagnostic('inici'), 5000);
 }
 (window as any).XCAT = { version: SCRIPT_VERSION, newSite: isNewXcloudSite() };
+// Perquè l'app d'Android TV pugui obrir els ajustos amb la tecla de menú del comandament de la tele
+(window as any).XCAT.openSettings = () => SettingsDialog.getInstance().show();
 if (skipModule('all')) {
     console.info('[xCloud Català] desactivat (localStorage["xcat.skip"] conté "all")');
     throw new Error('[xCloud Català] Disabled by localStorage xcat.skip');

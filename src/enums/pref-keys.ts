@@ -63,6 +63,7 @@ export const enum GlobalPref {
     RELAY_ENABLED = 'relay.enabled',
     RELAY_PORT = 'relay.port',
     RELAY_VIEWER_MODE = 'relay.viewerMode',
+    RELAY_P1_CONTROL = 'relay.p1Control',
     RELAY_BITRATE = 'relay.bitrate',
     RELAY_MAX_HEIGHT = 'relay.maxHeight',
     RELAY_FPS = 'relay.fps',
@@ -132,6 +133,7 @@ export type GlobalPrefTypeMap = {
     [GlobalPref.RELAY_ENABLED]: boolean;
     [GlobalPref.RELAY_PORT]: number;
     [GlobalPref.RELAY_VIEWER_MODE]: string;
+    [GlobalPref.RELAY_P1_CONTROL]: string;
     [GlobalPref.RELAY_BITRATE]: number;
     [GlobalPref.RELAY_MAX_HEIGHT]: string;
     [GlobalPref.RELAY_FPS]: string;
@@ -286,6 +288,7 @@ export const ALL_PREFS: {
         GlobalPref.RELAY_ENABLED,
         GlobalPref.RELAY_PORT,
         GlobalPref.RELAY_VIEWER_MODE,
+        GlobalPref.RELAY_P1_CONTROL,
         GlobalPref.RELAY_BITRATE,
         GlobalPref.RELAY_MAX_HEIGHT,
         GlobalPref.RELAY_FPS,

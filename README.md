@@ -70,7 +70,7 @@ El directori `android/` conté una app mínima (WebView) que carrega `xbox.com/p
 
 L'app implementa el pont `AppInterface`: ratolí i teclat natius (amb un servidor local només accessible des de l'app), captures a *Imatges/xCloud Català*, còpies a *Descàrregues*, vibració del dispositiu i dreceres a la pantalla d'inici.
 
-L'app té una pantalla d'inici amb dues opcions: *Jugar* (xCloud / la teva consola) i *Unir-me a una partida de la xarxa* (mode espectador).
+L'app té una sola pantalla d'inici (la mateixa que la de PC) amb tres opcions: **Núvol** (Game Pass, sense consola), **Consoles** (les consoles vinculades i el joc remot) i **Xarxa local** (unir-se a la partida d'un altre dispositiu). A Android ocupa tota la pantalla; la pantalla d'inici nativa queda com a recurs («Pantalla clàssica», que surt al peu quan la tele passa una estona sense cap entrada).
 
 **Opció A, sense instal·lar l'SDK:** puja el projecte a un repositori teu de GitHub i executa l'acció *Construeix l'APK* (pestanya Actions). Descarrega l'APK de l'artefacte `xcloud-catala-apk` i instal·la'l al mòbil (cal permetre fonts desconegudes).
 

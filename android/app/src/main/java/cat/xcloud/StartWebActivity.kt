@@ -61,6 +61,10 @@ class StartWebActivity : AppCompatActivity() {
         }
         wv.addJavascriptInterface(Bridge(), "XcatAndroid")
         setContentView(wv)
+        // Amb comandament de tele, el focus ha de ser dins la pàgina perquè la creueta la mogui
+        wv.isFocusable = true
+        wv.isFocusableInTouchMode = true
+        wv.requestFocus()
 
         // Pantalla completa immersiva (les barres surten en lliscar des de la vora)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -82,16 +86,61 @@ class StartWebActivity : AppCompatActivity() {
             }
         })
 
-        wv.loadUrl("https://appassets.androidplatform.net/assets/start.html?platform=android")
+        // `consoles`: la pantalla s'obre amb el panell «Les meves consoles» ja obert (en tornar d'iniciar sessió)
+        val consoles = if (intent?.getBooleanExtra("consoles", false) == true) "&consoles=1" else ""
+        wv.loadUrl("https://appassets.androidplatform.net/assets/start.html?platform=android$consoles")
     }
 
     /** Funcions que la pàgina pot cridar (s'executen en un fil de fons: tot el que toca la interfície va a l'UI). */
     inner class Bridge {
+        /** `mode`: «cloud» (Game Pass, per defecte) o «consoles» (les consoles vinculades / joc remot). */
         @JavascriptInterface
-        fun play() {
+        fun play(mode: String?) {
+            val effective = if (mode == "consoles") "consoles" else "cloud"
             runOnUiThread {
-                startActivity(Intent(this@StartWebActivity, MainActivity::class.java))
+                startActivity(
+                    Intent(this@StartWebActivity, MainActivity::class.java).putExtra("mode", effective)
+                )
                 finishAffinity() // MainActivity queda com a arrel, igual que amb la pantalla d'inici clàssica
+            }
+        }
+
+        /** Inicia sessió amb codi: la tele mostra un codi i un QR, i s'aprova des del mòbil (www.xbox.com/tvsetup). */
+        @JavascriptInterface
+        fun login() {
+            runOnUiThread {
+                startActivity(
+                    Intent(this@StartWebActivity, MainActivity::class.java).putExtra("mode", "login")
+                )
+                finishAffinity()
+            }
+        }
+
+        /** Consoles desades (JSON: id, name, state, type) per mostrar-les al panell «Les meves consoles». */
+        @JavascriptInterface
+        fun consoles(): String =
+            getSharedPreferences("xcat", Context.MODE_PRIVATE).getString("consoles", "[]") ?: "[]"
+
+        /** Connecta directament a una consola (play/consoles/launch/{serverId}). */
+        @JavascriptInterface
+        fun launch(serverId: String) {
+            if (!Regex("^[A-Za-z0-9_\\-]{1,64}$").matches(serverId)) return
+            runOnUiThread {
+                startActivity(
+                    Intent(this@StartWebActivity, MainActivity::class.java)
+                        .putExtra("mode", "consoles")
+                        .putExtra("consoleId", serverId)
+                )
+                finishAffinity()
+            }
+        }
+
+        /** Pantalla d'inici clàssica (nativa): es manté com a recurs si el WebView no va bé. */
+        @JavascriptInterface
+        fun classic() {
+            runOnUiThread {
+                startActivity(Intent(this@StartWebActivity, StartActivity::class.java).putExtra("classic", true))
+                finish()
             }
         }
 

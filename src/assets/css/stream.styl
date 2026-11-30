@@ -4,8 +4,47 @@
 
 .bx-stream-menu-button-on {
     fill: #000 !important;
-    background-color: #2d2d2d !important;
+    background-color: #107c10 !important;
     color: #000 !important;
+}
+
+/* Botons que l'script afegeix al HUD del joc (configuració d'xCloud Català i estadístiques). Amb el cercle verd
+   d'Xbox cridaven massa l'atenció a la tele, on el HUD és sempre visible: es deixen discrets i es veuen plens amb el
+   focus del comandament o el ratolí a sobre. L'estat activat (estadístiques) manté el verd. */
+.bx-hud-quiet,
+.bx-hud-quiet button {
+    background: rgba(0, 0, 0, 0.55) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3) !important;
+    color: #fff !important;
+}
+
+.bx-hud-quiet svg {
+    opacity: 0.85;
+    transition: opacity 0.15s ease;
+}
+
+.bx-hud-quiet:hover,
+.bx-hud-quiet:focus,
+.bx-hud-quiet:focus-within,
+.bx-hud-quiet:hover button,
+.bx-hud-quiet:focus-within button {
+    background: rgba(0, 0, 0, 0.8) !important;
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
+}
+
+.bx-hud-quiet:hover svg,
+.bx-hud-quiet:focus svg,
+.bx-hud-quiet:focus-within svg {
+    opacity: 1;
+}
+
+.bx-hud-quiet.bx-stream-menu-button-on,
+.bx-hud-quiet.bx-stream-menu-button-on button {
+    background: #107c10 !important;
+}
+
+.bx-hud-quiet.bx-stream-menu-button-on svg {
+    opacity: 1;
 }
 
 .bx-stream-refresh-button {

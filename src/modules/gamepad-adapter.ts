@@ -200,7 +200,7 @@ export class GamepadAdapter {
     private profiles: Record<string, AdapterProfile> = {};
     private learningKeys = new Set<string>();
 
-    private config = { enabled: false, swapFace: false, deadzone: DEFAULT_DEADZONE, remoteMode: 'players' };
+    private config = { enabled: false, swapFace: false, deadzone: DEFAULT_DEADZONE, remoteMode: 'players', p1Control: 'open' };
     private configTimestamp = 0;
 
     private constructor() {
@@ -255,6 +255,7 @@ export class GamepadAdapter {
             this.config.swapFace = !!getGlobalPref(GlobalPref.GAMEPAD_ADAPTER_SWAP_FACE);
             this.config.deadzone = (getGlobalPref(GlobalPref.GAMEPAD_ADAPTER_DEADZONE) as number) / 100;
             this.config.remoteMode = getGlobalPref(GlobalPref.RELAY_VIEWER_MODE) as string;
+            this.config.p1Control = getGlobalPref(GlobalPref.RELAY_P1_CONTROL) as string;
         } catch (e) {}
     }
 
@@ -467,7 +468,7 @@ export class GamepadAdapter {
     private syncStandalone() {
         this.refreshConfig(true);
         this.updateRemoteSlots();
-        const sharesPlayer1 = Array.from(this.remoteSlots.values()).some(slot => slot === GamepadAdapter.HOST_SLOT);
+        const sharesPlayer1 = Array.from(this.remoteSlots.entries()).some(([id, slot]) => slot === GamepadAdapter.HOST_SLOT && this.p1Status(id) !== 'pending');
         const hostNeedsSlot = this.hasRemotePlayers() && !this.isTouchOnlyHost();
         this.setStandalone((this.virtual.active || sharesPlayer1 || hostNeedsSlot) && !this.hasPhysicalPad());
     }
@@ -578,6 +579,35 @@ export class GamepadAdapter {
         this.onRemotesChanged?.();
     }
 
+    // ---- Permís per controlar el jugador 1 (mode «cal el permís de l'amfitrió»)
+    //
+    // Amb la preferència en «ask», un espectador que comparteix el jugador 1 (mode compartit o triant-lo) no el controla fins
+    // que l'amfitrió li ho concedeix, i només un alhora. Amb «open» (per defecte) tothom es fusiona amb el mando de l'amfitrió.
+
+    private p1Granted: number | null = null;
+
+    /** Estat de l'espectador respecte al jugador 1: null = no el comparteix; 'open' = lliure; 'pending' = espera permís; 'granted' = el controla. */
+    p1Status(id: number): 'open' | 'pending' | 'granted' | null {
+        if (this.remoteSlots.get(id) !== GamepadAdapter.HOST_SLOT) {
+            return null;
+        }
+
+        this.refreshConfig();
+        if (this.config.p1Control !== 'ask') {
+            return 'open';
+        }
+
+        return this.p1Granted === id ? 'granted' : 'pending';
+    }
+
+    /** Dona el control del jugador 1 a un espectador (retirant-lo a l'anterior) o el retira (null). */
+    grantP1(id: number | null) {
+        this.p1Granted = id;
+        this.diag(id === null ? 'control del jugador 1: retirat' : `control del jugador 1: concedit a l'espectador ${id}`);
+        this.syncStandalone();
+        this.onRemotesChanged?.();
+    }
+
     getRemoteChoice(id: number): PadChoice {
         return this.remoteChoice.get(id) ?? 'auto';
     }
@@ -657,7 +687,16 @@ export class GamepadAdapter {
      * no té cap mando físic es queda sense controls: aleshores cal mostrar-li el mando digital.
      */
     hostNeedsPad(): boolean {
-        return this.remotes.size > 0 && !this.hasPhysicalPad();
+        // A Google TV / Android TV no hi ha pantalla tàctil: un mando digital no es pot tocar (es juga amb un mando físic)
+        return this.remotes.size > 0 && !this.hasPhysicalPad() && !this.isAndroidTv();
+    }
+
+    private isAndroidTv(): boolean {
+        try {
+            return !!(window as any).AppInterface?.isTv?.();
+        } catch (e) {
+            return false;
+        }
     }
 
     setRemoteInput(id: number, buttons: number[], axes: number[]) {
@@ -687,6 +726,7 @@ export class GamepadAdapter {
         this.remotes.delete(id);
         this.remoteChoice.delete(id);
         this.remoteSlots.delete(id);
+        this.p1Granted === id && (this.p1Granted = null);
 
         this.updateRemoteSlots();
         this.syncStandalone();
@@ -907,7 +947,11 @@ export class GamepadAdapter {
         const now = performance.now();
         const out: Array<{ buttons: number[]; axes: number[] }> = [];
         this.remotes.forEach((r, id) => {
-            this.remoteSlots.get(id) === slot && out.push(now - r.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(r));
+            if (this.remoteSlots.get(id) !== slot || (slot === GamepadAdapter.HOST_SLOT && this.p1Status(id) === 'pending')) {
+                return;
+            }
+
+            out.push(now - r.lastSeen > 3000 ? GamepadAdapter.NEUTRAL : this.heldState(r));
         });
         return out;
     }

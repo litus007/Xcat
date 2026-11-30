@@ -28,8 +28,9 @@
         position absolute;
         display: flex;
         overflow: hidden;
-        background: #1a1b1ee8;
-        box-shadow: 0px 0px 6px #1c1c1c;
+        background: #000000ee;
+        color: #fff;
+        box-shadow: 0 2px 12px #00000099;
         transition: opacity 0.1s ease-in;
 
         &.bx-show {
@@ -67,11 +68,8 @@
             }
 
             &.bx-activated {
-                background-color: white;
-
-                svg {
-                    filter: invert(1);
-                }
+                background-color: #107c10;
+                color: #fff;
             }
         }
 
@@ -102,7 +100,7 @@
         direction: ltr;
 
         .bx-game-bar-container {
-            border-radius: 0 10px 10px 0;
+            border-radius: 0;
         }
     }
 
@@ -112,7 +110,7 @@
 
         .bx-game-bar-container {
             direction: ltr;
-            border-radius: 10px 0 0 10px;
+            border-radius: 0;
         }
     }
 }

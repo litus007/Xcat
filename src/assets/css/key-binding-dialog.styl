@@ -17,14 +17,15 @@
     transform: translate(-50%, -50%);
     min-width: 420px;
     padding: 16px;
-    border-radius: 8px;
+    border-radius: 0;
+    border-top: 4px solid #107c10;
     z-index: var(--bx-key-binding-dialog-z-index);
-    background: #1a1b1e;
-    color: #fff;
+    background: #fff;
+    color: #000;
     font-weight: 400;
     font-size: 16px;
     font-family: var(--bx-normal-font);
-    box-shadow: 0 0 6px #000;
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.6);
     user-select: none;
     -webkit-user-select: none;
 
@@ -34,11 +35,11 @@
 
     h2 {
         margin-bottom: 12px;
-        color: #fff;
+        color: #000;
         display: block;
         font-family: var(--bx-title-font);
-        font-size: 32px;
-        font-weight: 400;
+        font-size: 24px;
+        font-weight: 700;
         line-height: var(--bx-button-height);
     }
 
@@ -51,25 +52,25 @@
         padding: 8px 32px;
         margin: 10px auto 0;
         border: none;
-        border-radius: 4px;
+        border-radius: 0;
         display: block;
-        background-color: #2d3036;
+        background-color: #000;
         text-align: center;
         color: white;
         text-transform: uppercase;
         font-family: var(--bx-title-font);
-        font-weight: 400;
+        font-weight: 700;
         line-height: 18px;
         font-size: 14px;
 
         &:hover {
             @media (hover: hover) {
-                background-color: #515863;
+                background-color: #262626;
             }
         }
 
         &:focus {
-            background-color: #515863;
+            background-color: #262626;
         }
     }
 

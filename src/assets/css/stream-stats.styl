@@ -12,15 +12,15 @@
     color: #fff;
     font-family: var(--bx-title-font-semibold);
     font-size: 14px;
-    font-weight: 400;
+    font-weight: 600;
     margin: 0 8px 8px 0;
-    box-shadow: 0px 0px 6px #000;
-    border-radius: 4px;
+    box-shadow: none;
+    border-radius: 0;
 }
 
 .bx-badge-name {
-    background-color: #2d3036;
-    border-radius: 4px 0 0 4px;
+    background-color: #000;
+    border-radius: 0;
 
     svg {
         width: 16px;
@@ -29,8 +29,8 @@
 }
 
 .bx-badge-value {
-    background-color: grey;
-    border-radius: 0 4px 4px 0;
+    background-color: #616161;
+    border-radius: 0;
 }
 
 .bx-badge-name, .bx-badge-value {
@@ -132,18 +132,18 @@ div[class^=StreamMenu-module__container] .bx-badges {
 
     &[data-position=top-left] {
         left: 0;
-        border-radius: 0 0 4px 0;
+        border-radius: 0;
     }
 
     &[data-position=top-right] {
         right: 0;
-        border-radius: 0 0 0 4px;
+        border-radius: 0;
     }
 
     &[data-position=top-center] {
         transform: translate(-50%, 0);
         left: 50%;
-        border-radius: 0 0 4px 4px;
+        border-radius: 0;
     }
 
     &[data-shadow=true] {
@@ -153,7 +153,7 @@ div[class^=StreamMenu-module__container] .bx-badges {
 
     > div {
         display: none;
-        border-right: 1px solid #fff;
+        border-right: 1px solid #616161;
         padding-right: 8px;
     }
 
@@ -161,7 +161,8 @@ div[class^=StreamMenu-module__container] .bx-badges {
         margin: 0 8px 0 0;
         font-family: var(--bx-title-font);
         font-size: 70%;
-        font-weight: bold;
+        font-weight: 700;
+        letter-spacing: 0.075em;
         vertical-align: middle;
         cursor: help;
     }
@@ -173,11 +174,11 @@ div[class^=StreamMenu-module__container] .bx-badges {
         white-space: pre;
 
         &[data-grade=good] {
-            color: #6bffff;
+            color: #9bf00b;
         }
 
         &[data-grade=ok] {
-            color: #fff16b;
+            color: #ffd800;
         }
 
         &[data-grade=bad] {

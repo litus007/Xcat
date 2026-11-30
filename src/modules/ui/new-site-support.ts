@@ -79,8 +79,8 @@ export class NewSiteSupport {
             id: 'bx-new-site-settings',
             type: 'button',
             title: 'xCloud Català',
-            style: 'position:fixed;right:12px;bottom:12px;z-index:2147483000;padding:8px 12px;border:0;border-radius:20px;' +
-                'background:#107c10;color:#fff;font:600 13px "Segoe UI",Arial,sans-serif;cursor:pointer;opacity:.85;',
+            style: 'position:fixed;right:12px;bottom:12px;z-index:2147483000;padding:8px 14px;border:0;border-radius:0;' +
+                'background:#107c10;color:#fff;font:700 13px "Segoe UI",Arial,sans-serif;text-transform:uppercase;cursor:pointer;opacity:.92;',
         }, 'xCloud Català ⚙');
 
         $button.addEventListener('click', () => SettingsDialog.getInstance().show());

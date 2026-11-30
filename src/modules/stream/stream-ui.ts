@@ -19,6 +19,8 @@ export class StreamUiHandler {
         }
 
         const $container = $btnOrg.cloneNode(true) as HTMLElement;
+        // Discret: els botons que afegeix l'script no han de lluir el cercle verd d'Xbox mentre es juga
+        $container.classList.add('bx-hud-quiet');
         let timeout: number | null;
 
         // Prevent touching other button while the bar is showing/hiding

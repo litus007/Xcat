@@ -3,6 +3,12 @@
     <string name="mic_denied">Sense permís de micròfon, el xat de veu no funcionarà</string>
     <string name="script_missing">No s\'ha trobat l\'script. Compila\'l abans (bun build.ts) i torna a construir l\'app.</string>
 
+    <!-- Avisos a la tele (Google TV / Android TV) -->
+    <string name="webview_old_title">Actualitza el WebView de la tele</string>
+    <string name="webview_old_message">El WebView del sistema (versió %1$s) és massa antic per reproduir el vídeo de la consola: la partida es veu un instant i s\'atura amb un error.\n\nObre la Play Store i actualitza «Android System WebView» (o «Chrome»); cal la versió 120 o superior. Després, tanca del tot l\'app i torna-la a obrir.</string>
+    <string name="webview_old_update">Obre la Play Store</string>
+    <string name="webview_old_no_store">No s\'ha trobat la Play Store: actualitza el WebView manualment.</string>
+
     <!-- RelayService (notificació en primer pla) -->
     <string name="relay_notification_title">xCloud Relay</string>
     <string name="relay_notification_text">Servei de relay actiu</string>

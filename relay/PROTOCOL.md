@@ -58,7 +58,7 @@ La ranura 0 (jugador 1 de la consola) és sempre de l'amfitrió. En «auto», el
 ## Quin mando és cada dispositiu (`pad-config`, `pad-state`, `identify`)
 Tot viatja dins `signal {data}`, que els relés reenvien tal qual (no cal tocar `relay.mjs` ni `RelayServer.kt`).
 - **Espectador → amfitrió:** `{type:'pad-config', slot}` amb `slot` = `'auto'` | `'1'`..`'4'` | `'none'` (només mira: s'ignoren les seves ordres). L'espectador l'envia en entrar (`joined`), en tornar l'amfitrió (`host-online`) i quan l'usuari ho canvia. L'amfitrió també ho pot canviar des del tauler.
-- **Amfitrió → espectador:** `{type:'pad-state', choice, player, players[4], mode}`: `player` és 1..4, 0 (només mira) o `null` (encara sense assignar); `players` diu qui controla cada jugador (el jugador 1 sempre inclou l'amfitrió). S'envia només quan canvia.
+- **Amfitrió → espectador:** `{type:'pad-state', choice, player, p1, players[4], mode}`: `p1` és `'open'` | `'pending'` | `'granted'` | `null` (permís del jugador 1, vegeu més avall); `player` és 1..4, 0 (només mira) o `null` (encara sense assignar); `players` diu qui controla cada jugador (el jugador 1 sempre inclou l'amfitrió). S'envia només quan canvia.
 - **Amfitrió → espectador:** `{type:'identify'}`: el dispositiu vibra i mostra un avís (per saber quin dispositiu és quin).
 - Diversos dispositius poden triar el mateix jugador: les seves ordres es fusionen. El jugador 1 es fusiona amb l'amfitrió; els jugadors 2..4 només s'anuncien a la consola quan el cooperatiu local d'xCloud està actiu (si no, la consola els veuria com el primer mando).
 
@@ -69,3 +69,6 @@ El relé envia un ping WebSocket cada 5 s a tothom i tanca els espectadors que n
 - Màxim 3 espectadors; fotogrames màxims de 64 KB.
 - Els noms mDNS (`xxxx.local`) dels candidats ICE es substitueixen per l'IP real que veu el relé, perquè la connexió funcioni sense resolució mDNS.
 - El vídeo **no** passa pel relé: va directament de l'amfitrió a cada espectador (WebRTC).
+
+## Permís per al jugador 1 (`relay.p1Control = 'ask'`)
+Només és una preferència de l'amfitrió; el protocol no canvia (el visor només mostra `p1` del `pad-state`). Amb `ask`, un espectador que comparteix el jugador 1 queda en `'pending'`: les seves ordres s'ignoren fins que l'amfitrió li dona el control des del tauler (`'granted'`), i només un espectador alhora el té. Amb `open` (per defecte) tothom que el comparteix es fusiona amb el mando de l'amfitrió, com sempre.

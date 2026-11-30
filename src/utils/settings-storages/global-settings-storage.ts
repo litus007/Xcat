@@ -460,6 +460,16 @@ export class GlobalSettingsStorage extends BaseSettingsStorage<GlobalPref> {
                 players: t('relay-mode-players'),
             },
         },
+        [GlobalPref.RELAY_P1_CONTROL]: {
+            requiredVariants: 'full',
+            label: t('relay-p1'),
+            note: t('relay-p1-note'),
+            default: 'open',
+            options: {
+                open: t('relay-p1-open'),
+                ask: t('relay-p1-ask'),
+            },
+        },
         [GlobalPref.CLIP_RECORDER_ENABLED]: {
             requiredVariants: 'full',
             label: t('clip-enable'),

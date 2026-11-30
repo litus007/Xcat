@@ -5,11 +5,18 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.Activity
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -18,6 +25,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -37,12 +45,72 @@ class MainActivity : AppCompatActivity() {
     private var pendingMicRequest: PermissionRequest? = null
     private var bridge: AppBridge? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    /**
+     * Salt automàtic a la pàgina de codi ja gastat en aquesta sessió tancada. Es torna a armar només quan es
+     * detecta sessió ([signedIn], avisada per `consoles-probe.js`), no a cada navegació: així «Enrere» no hi torna
+     * a caure i el login normal continua disponible si el codi caduca o l'usuari el deixa estar.
+     */
+    @Volatile
+    private var deviceCodeAttempted = false
+    /**
+     * Aquesta activitat és l'inici de sessió amb codi (des del botó «Inicia sessió des del mòbil» o pel salt automàtic
+     * de la tele). Quan la sessió queda oberta i la sonda ha desat la llista, la tele torna sola a la pantalla d'inici
+     * amb el panell «Les meves consoles» ([consolesSaved]).
+     */
+    @Volatile
+    private var codeLoginFlow = false
+    /** La tornada a la pantalla d'inici ja s'ha fet: un sol cop per activitat. */
+    @Volatile
+    private var loginReturned = false
+    /** La sonda ha vist testimoni de sessió en aquesta activitat. */
+    @Volatile
+    private var sessionSeen = false
+    /**
+     * En el flux de codi, la web ja ha sortit de les pàgines d'autenticació (la sessió s'ha completat encara que la
+     * sonda no ho pugui confirmar). Serveix per tornar a la pantalla d'inici i perquè «Enrere» no torni al login.
+     */
+    @Volatile
+    private var pastLogin = false
+    /** La tornada a l'inici ja té un temporitzador en marxa. */
+    private var returnScheduled = false
+    /** URL de la pàgina actual: serveix per saber si s'està jugant (pàgina de llançament de consola). */
+    private var currentUrl = ""
+    /** S'està tancant la partida per sortir de l'app: no s'ha de repetir. */
+    private var quittingStream = false
+    private val ui = Handler(Looper.getMainLooper())
     private val wifiKeeper by lazy { WifiKeeper(this) }
 
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         fileCallback?.onReceiveValue(if (result.resultCode == Activity.RESULT_OK) uris else null)
         fileCallback = null
+    }
+
+    companion object {
+        const val CLOUD_URL = "https://www.xbox.com/play"
+        const val CONSOLES_URL = "https://www.xbox.com/play/consoles"
+        /**
+         * Inici de sessió amb codi (pàgina oficial d'Xbox per a tele): mostra un codi i un QR de `www.xbox.com/tvsetup`
+         * i la sessió s'aprova des del mòbil. Microsoft hi enllaça des de `xbox.com/<locale>/play/login/deviceCode`.
+         */
+        const val DEVICE_CODE_URL = "https://play.xbox.com/auth/device-code"
+        /** Estat desat en recrear l'activitat (rotació, pèrdua de memòria). */
+        private const val STATE_DEVICE_CODE = "deviceCodeAttempted"
+        /** Etiqueta dels missatges al logcat: `adb logcat -s xCloudCatala`. */
+        const val TAG = "xCloudCatala"
+        /** Orígens on s'injecta l'script (web clàssica i web nova d'xCloud). */
+        private val SCRIPT_ORIGINS = setOf("https://www.xbox.com", "https://play.xbox.com")
+        /** Preferència on es recorda quina versió de WebView massa antiga ja s'ha avisat. */
+        private const val PREF_WEBVIEW_WARNED = "webview_warned"
+        /**
+         * Versió mínima del WebView del sistema per reproduir el vídeo de la consola a la tele. El flux arriba per
+         * WebRTC amb H.264; els WebView antics (Chromium < 79) no el decodifiquen i la partida s'atura al primer
+         * fotograma amb un error. Es recomana una versió recent, no només el mínim.
+         */
+        private const val MIN_TV_WEBVIEW = 120
+        /** `serverId` que retorna xHome per a cada consola. */
+        const val SERVER_ID = "^[A-Za-z0-9_\\-]{1,64}$"
+        fun consoleUrl(serverId: String) = "$CONSOLES_URL/launch/$serverId"
     }
 
     // Dominis que es poden obrir dins l'app (inici de sessió de Microsoft inclòs)
@@ -63,6 +131,14 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this)
         setContentView(webView)
         hideSystemBars()
+
+        // A la tele, el WebView del sistema és qui decodifica el vídeo de la consola: si és massa antic, cal avisar
+        warnIfOldWebView()
+
+        // La sessió de Microsoft viu en galetes. El WebView les rebutja si són de tercers des d'Android 5 (i el login
+        // d'Xbox en fa servir), i no les escriu al disc si l'activitat es tanca de seguida: sense això, en tornar a
+        // l'app la tele torna a demanar el login i el núvol surt sense usuari.
+        acceptCookies()
 
         // Android 13+: sense aquest permís no es veu la notificació del servei del relé (el servei funciona igualment)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -91,8 +167,13 @@ class MainActivity : AppCompatActivity() {
         if (script == null) {
             Toast.makeText(this, R.string.script_missing, Toast.LENGTH_LONG).show()
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            // Primer les adaptacions de tele (l'script les llegeix només arrencar), després l'script. Els scripts
+            // de document-start s'executen en l'ordre en què s'afegeixen.
+            if (UiKit.isTv(this)) {
+                WebViewCompat.addDocumentStartJavaScript(webView, tvDefaultsScript(), SCRIPT_ORIGINS)
+            }
             // Injecció abans de qualsevol codi de la pàgina (equivalent a @run-at document-start)
-            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("https://www.xbox.com", "https://play.xbox.com"))
+            WebViewCompat.addDocumentStartJavaScript(webView, script, SCRIPT_ORIGINS)
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -105,9 +186,38 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Intent.ACTION_VIEW, request.url))
                 return true
             }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                currentUrl = url
+                maybeUseDeviceCode(view, url)
+                if (codeLoginFlow) noteLoginProgress(url)
+            }
+
+            // Aprofita la sessió d'xbox.com per desar la llista de consoles de la pantalla d'inici
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
+                if (!isHost(host, "xbox.com")) return
+                // La sonda llegeix el testimoni GSSV: si n'hi ha, rearma el salt al codi (AppBridge.onSignedIn) i
+                // actualitza la llista de consoles. A la pàgina de codi no s'hi passa: un testimoni vell dels que
+                // hi queden rearmaria el salt i tornaria a fer codi → login → codi.
+                if (url.startsWith(DEVICE_CODE_URL)) return
+                // Mentre es juga no es consulta xHome: la sonda no hi fa res i cada consulta és un inici de sessió
+                // més a la consola (és el que fa que en surtin de repetides i que el mando agafi un número nou).
+                if (isPlayingPage(url)) return
+                loadConsolesProbe()?.let { script -> view.evaluateJavascript(script, null) }
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            // La consola de la pàgina va al logcat (`adb logcat -s xCloudCatala`): és l'única manera de veure-hi
+            // per què falla una partida a la tele.
+            override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                Log.i(TAG, "JS ${msg.messageLevel()} · ${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})")
+                return false
+            }
+
             override fun onShowFileChooser(
                 view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
             ): Boolean {
@@ -135,9 +245,196 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // La pantalla d'inici tria el destí: núvol (Game Pass), les consoles vinculades o una consola concreta
+        val serverId = intent?.getStringExtra("consoleId")?.takeIf { Regex(SERVER_ID).matches(it) }
+        val mode = intent?.getStringExtra("mode")
         val url = intent?.data?.toString()?.takeIf { it.startsWith("https://www.xbox.com/") || it.startsWith("https://play.xbox.com/") }
-            ?: "https://www.xbox.com/play"
+            ?: if (serverId != null) consoleUrl(serverId)
+            else when (mode) {
+                "consoles" -> CONSOLES_URL
+                "login" -> DEVICE_CODE_URL
+                else -> CLOUD_URL
+            }
+        // El salt ja gastat sobreviu a la recreació: en restaurar la mateixa pàgina de login (on l'usuari era
+        // després de «Enrere») no hi ha de tornar a saltar.
+        deviceCodeAttempted = savedInstanceState != null && savedInstanceState.getBoolean(STATE_DEVICE_CODE)
+        // Recreada sobre la pàgina de codi (memòria, rotació): el flux continua obert
+        codeLoginFlow = mode == "login" || deviceCodeAttempted
         if (savedInstanceState == null) webView.loadUrl(url) else webView.restoreState(savedInstanceState)
+    }
+
+    /**
+     * A la tele, quan la web demana iniciar sessió es passa a la pàgina de codi: la tele mostra el codi i el QR, i
+     * l'usuari inicia sessió des del mòbil (o des del PC) sense teclejar res amb el comandament.
+     *
+     * És **un sol intent per sessió tancada** ([deviceCodeAttempted]): si el codi caduca o l'usuari en surt amb
+     * «Enrere», es queda al login normal de Microsoft i no torna a saltar. L'intent es rearma quan la sessió s'inicia.
+     */
+    private fun maybeUseDeviceCode(view: WebView, url: String) {
+        if (!UiKit.isTv(this) || deviceCodeAttempted || sessionSeen || pastLogin) return
+        // La pàgina de codi no es recarrega a si mateixa (seria un bucle de càrregues)
+        if (url.startsWith(DEVICE_CODE_URL)) return
+
+        val uri = try { Uri.parse(url) } catch (e: Exception) { return }
+        val host = uri.host ?: return
+        val path = uri.path ?: ""
+
+        // Formulari de Microsoft i pantalles d'autenticació d'Xbox. Només les de login: les rutes de retorn
+        // (`/auth/callback`...) es deixen passar.
+        val microsoftLogin = isHost(host, "login.live.com") || isHost(host, "login.microsoftonline.com")
+        val xboxAuth = isHost(host, "xbox.com") &&
+            (path.contains("signin", true) || path.contains("login", true) || path.contains("device-code", true))
+        if (!microsoftLogin && !xboxAuth) return
+
+        codeLoginFlow = true
+        deviceCodeAttempted = true
+        view.loadUrl(DEVICE_CODE_URL)
+    }
+
+    private fun isHost(host: String, domain: String) = host == domain || host.endsWith(".$domain")
+
+    /** Pàgina de llançament d'una consola (la partida en marxa). */
+    private fun isPlayingPage(url: String) = url.contains("/launch/")
+
+    /**
+     * El vídeo de la consola arriba per WebRTC amb H.264 i el decodifica el WebView del sistema. Amb un WebView antic
+     * (Chromium < 79) la partida es veu un fotograma i s'atura amb un error, i no hi ha res a fer des de l'app: cal
+     * actualitzar «Android System WebView» des de la Play Store. A la tele s'avisa amb la versió que hi ha instal·lada.
+     */
+    private fun warnIfOldWebView() {
+        if (!UiKit.isTv(this)) return
+
+        val pkg = try { WebViewCompat.getCurrentWebViewPackage(this) } catch (e: Exception) { null } ?: return
+        val version = pkg.versionName ?: return
+        Log.i(TAG, "WebView: ${pkg.packageName} $version")
+
+        val major = version.substringBefore('.').toIntOrNull() ?: return
+        if (major >= MIN_TV_WEBVIEW) return
+
+        // Un sol avís per versió: si ja s'ha avisat d'aquesta mateixa versió, no es torna a molestar a cada arrencada.
+        val prefs = getSharedPreferences("xcat", MODE_PRIVATE)
+        if (prefs.getString(PREF_WEBVIEW_WARNED, null) == version) return
+        prefs.edit().putString(PREF_WEBVIEW_WARNED, version).apply()
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.webview_old_title)
+            .setMessage(getString(R.string.webview_old_message, version))
+            .setPositiveButton(R.string.webview_old_update) { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview")))
+                } catch (e: Exception) {
+                    Toast.makeText(this, R.string.webview_old_no_store, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * Adaptacions per a tele que es passen a l'script abans que arrenqui. Dues coses:
+     *
+     * 1. `BX_FLAGS.DeviceInfo.deviceType = "android-tv"` (només si no hi és): activa a l'script el que ja fa per a
+     *    tele (interfície amb comandament, sense mando tàctil, vídeo sempre visible…) i fa que el seu perfil
+     *    d'agent d'usuari per defecte sigui el de tele, com recomana el projecte original.
+     * 2. Qualitat i taxa de bits de tele: 720p i 8 Mb/s per al núvol i per al joc remot, només si la clau no existeix
+     *    a les preferències de l'script (`localStorage`); el que l'usuari hagi triat al seu menú no es toca mai.
+     */
+    private fun tvDefaultsScript(): String = """
+        (function () {
+          var flags = window.BX_FLAGS = window.BX_FLAGS || {};
+          flags.DeviceInfo = flags.DeviceInfo || {};
+          flags.DeviceInfo.deviceType = flags.DeviceInfo.deviceType || "android-tv";
+
+          try {
+            var KEY = "BetterXcloud";
+            var prefs = JSON.parse(localStorage.getItem(KEY) || "{}");
+            if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) prefs = {};
+            function setDefault(key, value) { if (!(key in prefs)) prefs[key] = value; }
+            setDefault("stream.video.resolution", "720p");
+            setDefault("stream.video.maxBitrate", 8000000);
+            setDefault("xhome.video.resolution", "720p");
+            localStorage.setItem(KEY, JSON.stringify(prefs));
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
+    /**
+     * Sessió detectada a la pàgina ([AppBridge.onSignedIn]): el codi des del mòbil torna a estar disponible per a
+     * la propera sessió tancada.
+     */
+    fun signedIn() {
+        deviceCodeAttempted = false
+        if (!codeLoginFlow) return
+        sessionSeen = true
+        // Xarxa de seguretat: si la consulta a xHome no arriba a desar la llista, es torna igualment a l'inici
+        scheduleReturnHome(8000)
+    }
+
+    /**
+     * La sessió de Microsoft viu en galetes: cal acceptar-les (també les de tercers, que el WebView bloqueja per
+     * defecte) i desar-les al disc abans de tancar l'activitat, o la propera pantalla torna a demanar el login.
+     */
+    private fun acceptCookies() {
+        try {
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(webView, true)
+            }
+        } catch (e: Exception) {
+            // si el WebView no ho admet, es queda el comportament per defecte
+        }
+    }
+
+    private fun flushCookies() {
+        try { CookieManager.getInstance().flush() } catch (e: Exception) {}
+    }
+
+    /**
+     * En el flux de codi, arribar a una pàgina normal d'xbox.com vol dir que s'ha sortit de les d'autenticació: la
+     * sessió s'ha completat encara que la sonda no trobi el testimoni o xHome falli.
+     */
+    private fun noteLoginProgress(url: String) {
+        if (pastLogin) return
+        val uri = try { Uri.parse(url) } catch (e: Exception) { return }
+        val host = uri.host ?: return
+        val path = uri.path ?: ""
+        val authenticating = url.startsWith(DEVICE_CODE_URL) ||
+            isHost(host, "login.live.com") || isHost(host, "login.microsoftonline.com") ||
+            (isHost(host, "xbox.com") && (path.contains("signin", true) || path.contains("login", true)))
+        if (authenticating || !isHost(host, "xbox.com")) return
+        pastLogin = true
+        scheduleReturnHome(12000)
+    }
+
+    /** Torna a la pantalla d'inici passat un temps, si abans no hi ha tornat [consolesSaved]. */
+    private fun scheduleReturnHome(delayMs: Long) {
+        ui.post {
+            if (returnScheduled || loginReturned) return@post
+            returnScheduled = true
+            ui.postDelayed({ returnHome() }, delayMs)
+        }
+    }
+
+    /** Tanca la web i obre la pantalla d'inici amb el panell «Les meves consoles» obert. Un sol cop per activitat. */
+    private fun returnHome() {
+        if (!codeLoginFlow || loginReturned) return
+        loginReturned = true
+        flushCookies()
+        startActivity(Intent(this, StartWebActivity::class.java).putExtra("consoles", true))
+        finish()
+    }
+
+    /**
+     * La sonda ha desat la llista de consoles ([AppBridge.saveConsoles]) i, si la sessió s'ha iniciat amb codi, la tele
+     * torna sola a la pantalla d'inici amb el panell «Les meves consoles», que ja llegeix la llista de la sessió nova.
+     *
+     * Es fa aquí i no a [signedIn] perquè el testimoni es detecta abans que acabi la consulta a xHome: tancar la pàgina
+     * abans deixaria el panell amb la llista vella. És d'un sol cop per activitat ([loginReturned]) i la pantalla d'inici
+     * és un asset local (la sonda no s'hi injecta), així que no pot encadenar-se amb la pàgina de codi.
+     */
+    fun consolesSaved() {
+        if (!codeLoginFlow || loginReturned) return
+        runOnUiThread { returnHome() }
     }
 
     /**
@@ -161,6 +458,13 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Sonda de consoles (assets/consoles-probe.js): llegeix el testimoni GSSV i desa nom i estat de les consoles. */
+    private fun loadConsolesProbe(): String? = try {
+        assets.open("consoles-probe.js").bufferedReader().use { it.readText() }
+    } catch (e: Exception) {
+        null
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -191,11 +495,61 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         webView.saveState(outState)
+        outState.putBoolean(STATE_DEVICE_CODE, deviceCodeAttempted)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        // En el flux de codi, un cop la sessió ja és oberta, «Enrere» va a la pantalla d'inici de l'app: abans
+        // recorre l'historial del login i tornava a la pantalla d'iniciar sessió.
+        if (codeLoginFlow && (sessionSeen || pastLogin) && !loginReturned) {
+            returnHome()
+            return
+        }
+
+        if (webView.canGoBack()) {
+            // «Enrere» sempre surt de la pàgina de codi: el salt automàtic ja s'ha gastat, així que tornar a la
+            // pantalla de login no hi torna a caure i es pot iniciar sessió a mà si es vol.
+            webView.goBack()
+            return
+        }
+
+        // Amb una partida en marxa, primer es deixa la partida a la web i després es tanca l'app: si es mata la pàgina
+        // de cop, la consola es queda amb la sessió oberta i cada arrencada en deixa una de nova (i el mando agafa un
+        // número de jugador diferent cada cop).
+        if (isPlayingPage(currentUrl)) {
+            quitStreamThenFinish()
+            return
+        }
+
+        // A l'arrel de la web, «Enrere» torna a la pantalla de les tres opcions (abans tancava l'app). Si és el flux
+        // d'iniciar sessió, s'obre amb «Les meves consoles»: és la xarxa de seguretat si la tornada automàtica no hi és
+        // (p. ex. la consulta a xHome ha fallat i la sonda no ha pogut desar la llista).
+        startActivity(
+            Intent(this, StartWebActivity::class.java).putExtra("consoles", codeLoginFlow)
+        )
+        finish()
+    }
+
+    /**
+     * Deixa la partida des de la mateixa web (torna a la pàgina de consoles, que tanca la connexió amb la consola) i
+     * tanca l'app un moment després, perquè la pàgina tingui temps de desconnectar abans que es destrueixi el WebView.
+     */
+    private fun quitStreamThenFinish() {
+        if (quittingStream) return
+        quittingStream = true
+        webView.loadUrl(CONSOLES_URL)
+        ui.postDelayed({ finish() }, 1200)
+    }
+
+    /** Tecla de menú / ajustos / info del comandament de la tele: obre els ajustos d'xCloud Català. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS || keyCode == KeyEvent.KEYCODE_INFO) {
+            webView.evaluateJavascript("window.XCAT && window.XCAT.openSettings && window.XCAT.openSettings()", null)
+            return true
+        }
+
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onPointerCaptureChanged(hasCapture: Boolean) {
@@ -205,6 +559,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        // Aquí NO es pausa el WebView: els diàlegs de permisos (micròfon, notificacions) i altres finestres que
+        // s'obren a sobre de l'activitat també fan onPause, i pausar-hi el WebView aturava el vídeo de la partida
+        // (pantalla fosca amb el missatge de tocar la pantalla per continuar). Es pausa a [onStop].
+        // Les galetes pendents s'escriuen al disc ara: si el procés mor després, la sessió ja hi és
+        flushCookies()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        webView.onResume()
+        wifiKeeper.acquire()
+    }
+
+    override fun onStop() {
+        super.onStop()
         // Si el relé està actiu, no pausejem el WebView ni alliberem la Wi-Fi:
         // el servei en primer pla manté el procés viu i els espectadors necessiten el stream.
         if (!RelayService.isRunning) {
@@ -213,13 +582,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        webView.onResume()
-        wifiKeeper.acquire()
-    }
-
     override fun onDestroy() {
+        flushCookies()
         wifiKeeper.release()
         bridge?.destroy()
         // bridge.destroy() ja atura RelayService

@@ -8,10 +8,22 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
 
-/** Pantalla d'inici: jugar (xCloud / consola) o unir-se a una partida que algú comparteix a la xarxa. */
+/**
+ * Pantalla d'inici (punt d'entrada de l'app).
+ *
+ * Per defecte obre StartWebActivity (la pantalla única de 3 opcions, igual a Android i a PC: start.html).
+ * Aquesta pantalla nativa queda com a recurs: només es mostra si s'obre amb l'extra `classic` (enllaç
+ * «Pantalla clàssica» de start.html), per si el WebView d'inici falla en algun dispositiu.
+ */
 class StartActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (!intent.getBooleanExtra("classic", false)) {
+            startActivity(Intent(this, StartWebActivity::class.java))
+            finish()
+            return
+        }
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -33,8 +45,7 @@ class StartActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@StartActivity, ViewerActivity::class.java)) }
         })
 
-        // Pantalla nova (disseny animat): es prova a part, sense tocar el flux que ja funciona
-        column.addView(UiKit.button(this, "✨  Pantalla nova (prova)", Color.parseColor("#3A3B40")).apply {
+        column.addView(UiKit.button(this, "↩  Pantalla principal (3 opcions)", Color.parseColor("#3A3B40")).apply {
             setOnClickListener { startActivity(Intent(this@StartActivity, StartWebActivity::class.java)) }
         })
 

@@ -14,14 +14,15 @@
     bottom: 40px;
     transform: translateX(-50%);
     margin: auto;
-    background: #151515;
+    background: #000;
     z-index: var(--bx-mkb-pointer-lock-msg-z-index);
     color: #fff;
     font-weight: 400;
-    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    font-family: var(--bx-normal-font);
     font-size: 1.3rem;
     padding: 12px;
-    border-radius: 8px;
+    border-radius: 0;
+    border-left: 4px solid #107c10;
     align-items: center;
     box-shadow: 0 0 6px #000;
     min-width: 300px;
@@ -78,12 +79,13 @@
 
 
 .bx-mkb-settings.bx-editing .bx-mkb-key-row button {
-    background: #393939;
-    border-radius: 4px;
+    background: #f2f2f2;
+    color: #000;
+    border-radius: 0;
     border: none;
 
     &:hover {
-        background: #333;
+        background: #e6e6e6;
         cursor: pointer;
     }
 }
@@ -118,34 +120,37 @@ button.bx-binding-button {
     flex: 1;
     min-height: 38px;
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     font-size: 14px;
-    color: #fff;
+    color: #000;
     display: flex;
     align-items: center;
     align-self: center;
     padding: 0 6px;
 
     &:disabled {
-        background: #131416;
+        background: #f2f2f2;
+        color: #616161;
         padding: 0 8px;
     }
 
     &:not(:disabled) {
         border: 2px solid transparent;
         border-top: none;
-        border-bottom: 4px solid #252525;
-        background: #3b3b3b;
+        border-bottom: 4px solid #107c10;
+        background: #f2f2f2;
         cursor: pointer;
 
         &:hover, &.bx-focusable:focus {
-            background: #20b217;
-            border-bottom-color: #186c13;
+            background: #000;
+            color: #fff;
+            border-bottom-color: #107c10;
         }
 
         &:active {
-            background: #16900f;
-            border-bottom: 3px solid #0c4e08;
+            background: #262626;
+            color: #fff;
+            border-bottom: 3px solid #054b16;
             border-left-width: 2px;
             border-right-width: 2px;
         }

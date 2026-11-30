@@ -8,21 +8,22 @@
     align-items: center;
     gap: 10px;
     padding: 6px 14px;
-    border-radius: 999px;
-    background: rgba(20, 20, 20, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 0;
+    background: #000;
+    border: none;
+    border-left: 4px solid #107c10;
     color: #fff;
-    font: 13px var(--bx-normal-font, sans-serif);
-    box-shadow: 0 0 6px #000;
+    font: 600 13px var(--bx-normal-font, sans-serif);
+    box-shadow: 0 4px 16px #00000099;
     pointer-events: none;
 
     .bx-net-pill-btn {
         pointer-events: auto;
         border: 0;
-        border-radius: 999px;
+        border-radius: 0;
         padding: 3px 10px;
         font: inherit;
-        background: #c0392b;
+        background: #c10404;
         color: #fff;
         cursor: pointer;
     }
@@ -34,11 +35,12 @@
     bottom: calc(12px + env(safe-area-inset-bottom));
     z-index: var(--bx-toast-z-index);
     padding: 6px 14px;
-    border-radius: 999px;
-    background: rgba(20, 20, 20, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 0;
+    background: #000;
+    border: none;
+    border-left: 4px solid #107c10;
     color: #fff;
-    font: 13px var(--bx-normal-font, sans-serif);
+    font: 600 13px var(--bx-normal-font, sans-serif);
     pointer-events: none;
     max-width: calc(100vw - 40px);
     overflow: hidden;
@@ -55,29 +57,32 @@
     min-width: 280px;
     max-width: calc(100vw - 32px);
     padding: 14px 16px;
-    border-radius: 12px;
-    background: #1a1b1e;
-    border: 1px solid rgba(255, 255, 255, 0.6);
-    color: #fff;
+    border-radius: 0;
+    background: #fff;
+    border: none;
+    border-top: 4px solid #107c10;
+    color: #000;
     font: 14px var(--bx-normal-font, sans-serif);
     text-align: center;
-    box-shadow: 0 0 16px #000;
+    box-shadow: 0 8px 32px #000000aa;
 
-    .bx-relay-prompt-title { font-size: 16px; font-weight: bold; }
+    .bx-relay-prompt-title { font-size: 16px; font-weight: 700; }
     .bx-relay-prompt-note { opacity: 0.7; margin: 4px 0 12px; font-size: 12px; }
     .bx-relay-prompt-buttons { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 
     .bx-relay-btn {
         border: 0;
-        border-radius: 999px;
+        border-radius: 0;
         padding: 8px 16px;
         font: inherit;
-        color: #fff;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: #000;
         cursor: pointer;
-        background: #3a3b40;
+        background: #f2f2f2;
 
-        &.bx-relay-allow { background: #107c10; }
-        &.bx-relay-deny { background: #c0392b; }
-        &:focus-visible { outline: 3px solid #fff; }
+        &.bx-relay-allow { background: #9bf00b; color: #000; font-weight: 900; }
+        &.bx-relay-deny { background: #000; color: #fff; }
+        &:focus-visible { outline: 3px solid #107c10; outline-offset: 2px; }
     }
 }

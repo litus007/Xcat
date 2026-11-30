@@ -24,7 +24,7 @@
             line-height: 24px;
             background-color: var(--bx-default-button-color);
             color: #fff;
-            border-radius: 4px;
+            border-radius: 0;
             font-weight: bold;
             font-size: 14px;
             font-family: var(--bx-monospaced-font);
@@ -86,13 +86,13 @@
             padding: 8px 0;
 
             range-track() {
-                background: linear-gradient(90deg, #fff var(--from), var(--bx-primary-button-color) var(--from) var(--to), #fff var(--to) 100%);
+                background: linear-gradient(90deg, #d9d9d9 var(--from), #107c10 var(--from) var(--to), #d9d9d9 var(--to) 100%);
                 height: 8px;
-                border-radius: 2px;
+                border-radius: 0;
             }
 
             range-track-hover() {
-                background: linear-gradient(90deg, #fff var(--from), #006635 var(--from) var(--to), #fff var(--to) 100%);
+                background: linear-gradient(90deg, #d9d9d9 var(--from), #054b16 var(--from) var(--to), #d9d9d9 var(--to) 100%);
             }
 
             thumb() {
@@ -100,13 +100,13 @@
                 appearance: none;
                 width: 4px;
                 height: 16px;
-                background: #00b85f;
+                background: #000;
                 border: none;
-                border-radius: 2px;
+                border-radius: 0;
             }
 
             thumb-hover() {
-                background: #fb3232;
+                background: #107c10;
             }
 
             &::-webkit-slider-runnable-track {

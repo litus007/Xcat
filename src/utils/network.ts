@@ -305,7 +305,10 @@ export function interceptHttpRequests() {
         }
 
         if (isFullVersion() && requestType === 'xhome') {
-            return XhomeInterceptor.handle(request as Request);
+            // fetch() també accepta una URL en text (ho fa la sonda de consoles de l'app): l'interceptor treballa
+            // amb Request i, si li arriba una cadena, peta amb «request.clone is not a function».
+            const xhomeRequest = (request instanceof Request) ? request : new Request(url, init);
+            return XhomeInterceptor.handle(xhomeRequest);
         }
 
         return XcloudInterceptor.handle(request, init);

@@ -218,6 +218,7 @@ export class SettingsDialog extends NavigationDialog {
         items: [
             GlobalPref.RELAY_ENABLED,
             GlobalPref.RELAY_VIEWER_MODE,
+            GlobalPref.RELAY_P1_CONTROL,
             GlobalPref.RELAY_BITRATE,
             GlobalPref.RELAY_MAX_HEIGHT,
             GlobalPref.RELAY_FPS,

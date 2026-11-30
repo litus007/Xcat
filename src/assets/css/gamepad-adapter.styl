@@ -13,9 +13,10 @@
     width: min(92vw, 520px);
     box-sizing: border-box;
     padding: 20px;
-    background: #1a1b1e;
-    color: #fff;
-    border-radius: 12px;
+    background: #fff;
+    color: #000;
+    border-radius: 0;
+    border-top: 4px solid #107c10;
     z-index: var(--bx-key-binding-dialog-z-index);
     font-family: var(--bx-normal-font);
     display: flex;
@@ -38,8 +39,8 @@
         font-size: 26px;
         font-weight: bold;
         padding: 18px 0;
-        border-radius: 8px;
-        background: #2a2b30;
+        border-radius: 0;
+        background: #f2f2f2;
     }
 
     .bx-gamepad-wizard-hint {
@@ -49,8 +50,8 @@
 
     .bx-gamepad-wizard-progress {
         height: 6px;
-        border-radius: 3px;
-        background: #3a3b40;
+        border-radius: 0;
+        background: #f2f2f2;
         overflow: hidden;
 
         > div {
@@ -64,7 +65,7 @@
     .bx-gamepad-wizard-input {
         min-height: 20px;
         font-size: 14px;
-        color: #7bd67b;
+        color: #107c10;
     }
 
     .bx-gamepad-wizard-buttons {

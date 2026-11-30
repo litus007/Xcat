@@ -66,7 +66,7 @@ function buildEnv(relayPort, prefsOverride = {}) {
 
     const stubs = {
         '@/enums/pref-keys': { GlobalPref: new Proxy({}, { get: (_, k) => ({
-            RELAY_ENABLED: 'relay.enabled', RELAY_PORT: 'relay.port', RELAY_VIEWER_MODE: 'relay.viewerMode', RELAY_BITRATE: 'relay.bitrate', RELAY_MAX_HEIGHT: 'relay.maxHeight',
+            RELAY_ENABLED: 'relay.enabled', RELAY_PORT: 'relay.port', RELAY_VIEWER_MODE: 'relay.viewerMode', RELAY_P1_CONTROL: 'relay.p1Control', RELAY_BITRATE: 'relay.bitrate', RELAY_MAX_HEIGHT: 'relay.maxHeight',
             GAMEPAD_ADAPTER_ENABLED: 'gamepadAdapter.enabled', GAMEPAD_ADAPTER_SWAP_FACE: 'gamepadAdapter.swapFace', GAMEPAD_ADAPTER_DEADZONE: 'gamepadAdapter.deadzone' }[k]) }),
             StorageKey: { GAMEPAD_PROFILES: 'p' }, StreamPref: { LOCAL_CO_OP_ENABLED: 'localCoOp.enabled' } },
         '@utils/bx-event-bus': { BxEventBus: { Stream: { on: (e, f) => { handlers[e] = f; } } } },
@@ -886,4 +886,49 @@ test('el mando d\'un espectador no s\'anuncia a xCloud abans d\'activar el coope
     navigator.getGamepads();
     assert.deepEqual(calls, [0], 'en el moment d\'activar el cooperatiu encara no hi havia cap mando d\'espectador anunciat');
     assert.equal(env.events.filter(e => e[0] === 'gamepadconnected' && e[1].includes('Remote')).length, 1, 'i després sí');
+});
+
+test('control del jugador 1 amb permís: ningú el controla fins que l\'amfitrió el dona, només un alhora, i es retira en marxar', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'shared', 'relay.p1Control': 'ask' });
+    const press = i => idle.map((_, k) => (k === i ? 1 : 0));
+    const pad = () => navigator.getGamepads()[0];
+    const pressed = i => !!pad()?.buttons[i]?.pressed;
+
+    env.adapter.setRemoteInput(1, press(0), noAxes);   // A
+    env.adapter.setRemoteInput(2, press(1), noAxes);   // B
+    navigator.getGamepads();
+    assert.equal(env.adapter.p1Status(1), 'pending');
+    assert.equal(env.adapter.p1Status(2), 'pending');
+    assert.equal(pressed(0) || pressed(1), false, 'sense permís no controlen res');
+
+    env.adapter.grantP1(1);
+    navigator.getGamepads();
+    assert.equal(env.adapter.p1Status(1), 'granted');
+    assert.equal(pressed(0), true, 'l\'espectador 1 controla el jugador 1');
+    assert.equal(pressed(1), false, 'el 2 continua esperant');
+
+    env.adapter.grantP1(2);                            // en triar-ne un altre, es retira l'anterior
+    navigator.getGamepads();
+    assert.equal(env.adapter.p1Status(1), 'pending');
+    assert.equal(pressed(0), false);
+    assert.equal(pressed(1), true);
+
+    env.adapter.grantP1(null);
+    navigator.getGamepads();
+    assert.equal(pressed(1), false, 'retirat');
+
+    env.adapter.grantP1(2);
+    env.adapter.removeRemote(2);                       // en marxar es perd el permís
+    env.adapter.setRemoteInput(2, press(1), noAxes);   // torna a entrar
+    assert.equal(env.adapter.p1Status(2), 'pending');
+});
+
+test('control del jugador 1 «lliure» (per defecte): tothom que el comparteix el controla, com sempre', async () => {
+    const env = buildEnv(1, { 'relay.enabled': false, 'relay.viewerMode': 'shared' });
+    const press = i => idle.map((_, k) => (k === i ? 1 : 0));
+    env.adapter.setRemoteInput(1, press(0), noAxes);
+    env.adapter.setRemoteInput(2, press(1), noAxes);
+    const pad = navigator.getGamepads()[0];
+    assert.equal(env.adapter.p1Status(1), 'open');
+    assert.equal(pad.buttons[0].pressed && pad.buttons[1].pressed, true);
 });

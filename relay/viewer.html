@@ -61,6 +61,27 @@ video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contai
 #padOnlyRow input { width: 20px; height: 20px; }
 /* Mode «només mando»: sense vídeo, el mando ocupa la pantalla */
 #padLabel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); font: 600 calc(7 * var(--k)) "Segoe UI", Arial, sans-serif; opacity: .25; pointer-events: none; text-align: center; z-index: 1; }
+/* ===== Renovació visual estil Xbox (només CSS; la lògica no es toca) ===== */
+:root { --green: #107c10; --lime: #9bf00b; --yellow: #ffd800; }
+html, body { font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+#join { background: #000; border-top: 4px solid #107c10; gap: 16px; }
+#join h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+#join input { border-radius: 0; border: 2px solid #fff; background: #000; }
+#join input:focus { outline: none; border-color: #9bf00b; }
+button { border-radius: 0; background: #9bf00b; color: #000; font-weight: 800; font-size: 14px; letter-spacing: .02em; text-transform: uppercase; }
+button.ghost { background: transparent; border: 1px solid #fff; color: #fff; font-weight: 700; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+#barHandle { border-radius: 0; }
+#err { color: #ffd800; }
+#status, #pbadge { border-radius: 0; background: #000; border: 0; border-left: 4px solid #107c10; font-weight: 600; }
+#hud { border-radius: 0; color: #9bf00b; border-left: 3px solid #107c10; }
+.b.on { background: rgba(155,240,11,.8); border-color: #9bf00b; color: #000; }
+#cfg .card { background: #000; border-top: 4px solid #107c10; padding: 16px 18px 20px; }
+#cfg h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+#cfg .row { border-top: 1px solid #333; }
+#cfg input { accent-color: #107c10; }
+#cfg select { border-radius: 0; background: #000; border: 1px solid #fff; }
+#cfg summary { font-weight: 700; }
 </style>
 </head>
 <body>
@@ -338,6 +359,8 @@ function showBar() {
   clearTimeout(barTimer);
   barTimer = setTimeout(() => bar.classList.add('hide'), 4500);
 }
+// Android TV: la tecla de menú del comandament obre el menú del visor (vegeu ViewerActivity)
+window.__xcatMenu = () => { if (joined) $('barHandle').click(); };
 $('barHandle').addEventListener('click', () => {
   const bar = $('bar');
   if (bar.classList.contains('hide')) showBar();
@@ -384,12 +407,14 @@ function slotText(st) {
   if (!st) return 'Esperant l\'amfitrió…';
   if (st.player === 0) return '👁 Només mira (no controles cap jugador)';
   if (st.player === null || st.player === undefined) return 'Encara no s\'ha assignat';
+  if (st.player === 1 && st.p1 === 'pending') return 'Ets el jugador 1 · ✋ esperant que l\'amfitrió et doni el control';
+  if (st.player === 1 && st.p1 === 'granted') return 'Ets el jugador 1 · ✔ tens el control (amb l\'amfitrió)';
   return `Ets el jugador ${st.player}` + (st.choice === 'auto' ? ' (automàtic)' : ' (triat per tu)');
 }
 function renderPadBadge() {
   const b = $('pbadge');
   if (!joined || !padState) { b.classList.add('hidden'); return; }
-  b.textContent = padState.player === 0 ? '👁 Mira' : padState.player ? 'J' + padState.player + (padState.choice === 'auto' ? ' · auto' : '') : '…';
+  b.textContent = padState.player === 0 ? '👁 Mira' : padState.player ? 'J' + padState.player + (padState.p1 === 'pending' ? ' · ✋ espera' : padState.p1 === 'granted' ? ' · ✔' : padState.choice === 'auto' ? ' · auto' : '') : '…';
   b.classList.remove('hidden');
   const info = $('slotInfo');
   if (info) info.textContent = slotText(padState) + (padState.players?.some(Boolean) ? '\n' + padState.players.map((w, i) => `Jugador ${i + 1}: ${w || '—'}`).join('  ·  ') : '');
