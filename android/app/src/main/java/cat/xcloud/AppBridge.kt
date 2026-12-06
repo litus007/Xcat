@@ -257,6 +257,41 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
         }
     }
 
+    /**
+     * Catàleg de jocs del Núvol (assets/catalog-probe.js): la graella de la pantalla d'inici el llegeix.
+     * Si la lectura és buida no es toca la que ja teníem (pot ser un error temporal de la web).
+     */
+    @JavascriptInterface
+    fun saveCatalog(json: String) {
+        try {
+            val list = JSONArray(json)
+            val clean = JSONArray()
+            for (i in 0 until minOf(list.length(), 60)) {
+                val item = list.optJSONObject(i) ?: continue
+                val id = item.optString("id", "")
+                val slug = item.optString("slug", "")
+                val title = item.optString("title", "").trim()
+                val art = item.optString("art", "")
+                if (!Regex(MainActivity.GAME_ID).matches(id)) continue
+                if (!Regex(MainActivity.GAME_SLUG).matches(slug)) continue
+                if (title.isEmpty()) continue
+                clean.put(
+                    JSONObject()
+                        .put("id", id)
+                        .put("slug", slug)
+                        .put("title", title.take(80))
+                        .put("art", if (art.startsWith("https://") && art.length <= 400) art else "")
+                )
+            }
+            if (clean.length() == 0) return
+            activity.getSharedPreferences("xcat", Context.MODE_PRIVATE).edit()
+                .putString("catalog", clean.toString())
+                .apply()
+        } catch (e: Exception) {
+            // JSON inesperat: es manté la llista anterior
+        }
+    }
+
     private fun pinShortcut(id: String, label: String, url: String) {
         ui.post {
             if (!ShortcutManagerCompat.isRequestPinShortcutSupported(activity)) {

@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -58,6 +60,22 @@ class RelayService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val ui = Handler(Looper.getMainLooper())
+
+    /** Durada del wake lock: Android l'allibera sol al cap d'aquest temps. */
+    private val wakeTimeout = 6 * 60 * 60 * 1000L
+
+    /**
+     * Renova el wake lock poc abans que caduqui: Android l'allibera sol a les 6 h i, si la partida dura més (o el
+     * relé ha quedat actiu tota la tarda), el mòbil s'adormia amb els espectadors connectats.
+     */
+    private val renewWakeLock = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            releaseWakeLock()
+            acquireWakeLock()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -143,11 +161,14 @@ class RelayService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "xcloud:relay").apply {
             setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L) // 6 h màxim; el servei es para quan es tanca el relé
+            acquire(wakeTimeout) // 6 h màxim; es renova abans que caduqui
         }
+        ui.removeCallbacks(renewWakeLock)
+        ui.postDelayed(renewWakeLock, wakeTimeout - 5 * 60 * 1000L) // 5 min abans de caducar
     }
 
     private fun releaseWakeLock() {
+        ui.removeCallbacks(renewWakeLock)
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: Exception) {

@@ -15,12 +15,16 @@ import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -75,6 +79,13 @@ class MainActivity : AppCompatActivity() {
     private var returnScheduled = false
     /** URL de la pàgina actual: serveix per saber si s'està jugant (pàgina de llançament de consola). */
     private var currentUrl = ""
+    /**
+     * URL que ha fallat i que s'està mostrant a la pàgina d'error pròpia (null si no s'hi és). Mentre hi és, no
+     * s'hi injecten les sondes ni s'hi fa cap salt; navegar a una altra adreça el neteja ([errorShown] es manté),
+     * així la pàgina d'error no bloqueja les sondes per sempre.
+     */
+    private var errorUrl: String? = null
+    private val errorShown: Boolean get() = errorUrl != null
     /** S'està tancant la partida per sortir de l'app: no s'ha de repetir. */
     private var quittingStream = false
     private val ui = Handler(Looper.getMainLooper())
@@ -110,7 +121,11 @@ class MainActivity : AppCompatActivity() {
         private const val MIN_TV_WEBVIEW = 120
         /** `serverId` que retorna xHome per a cada consola. */
         const val SERVER_ID = "^[A-Za-z0-9_\\-]{1,64}$"
+        /** `slug` i `productId` d'un joc del Núvol: la partida és `/play/launch/<slug>/<productId>`. */
+        const val GAME_SLUG = "^[a-z0-9-]{1,64}$"
+        const val GAME_ID = "^[A-Za-z0-9]{1,32}$"
         fun consoleUrl(serverId: String) = "$CONSOLES_URL/launch/$serverId"
+        fun gameUrl(slug: String, productId: String) = "$CLOUD_URL/launch/$slug/$productId"
     }
 
     // Dominis que es poden obrir dins l'app (inici de sessió de Microsoft inclòs)
@@ -125,8 +140,9 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        // Permet inspeccionar la pàgina des de l'ordinador (chrome://inspect) per veure la consola real de l'app
-        WebView.setWebContentsDebuggingEnabled(true)
+        // Permet inspeccionar la pàgina des de l'ordinador (chrome://inspect) per veure la consola real de l'app.
+        // Només a les compilacions de debug: a l'APK que es distribueix no s'hi deixa la depuració oberta.
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
         webView = WebView(this)
         setContentView(webView)
@@ -180,6 +196,8 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val host = request.url.host ?: return true
                 if (allowedHosts.any { host == it || host.endsWith(".$it") }) {
+                    // Es torna a navegar de debò: si s'hi veia la pàgina d'error, ja no
+                    errorUrl = null
                     return false
                 }
                 // La resta d'enllaços s'obren al navegador del sistema
@@ -190,6 +208,8 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 currentUrl = url
+                // Una altra adreça vol dir que la pàgina d'error ja no es mostra: les sondes hi tornen
+                if (errorUrl != null && url != errorUrl) errorUrl = null
                 maybeUseDeviceCode(view, url)
                 if (codeLoginFlow) noteLoginProgress(url)
             }
@@ -197,6 +217,10 @@ class MainActivity : AppCompatActivity() {
             // Aprofita la sessió d'xbox.com per desar la llista de consoles de la pantalla d'inici
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                // La pàgina ha carregat bé: una mort esporàdica anterior ja no compta per al límit
+                RenderGuard.steady(this@MainActivity)
+                // La pàgina d'error pròpia no és xbox.com: les sondes no hi tenen res a fer
+                if (errorShown) return
                 val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
                 if (!isHost(host, "xbox.com")) return
                 // La sonda llegeix el testimoni GSSV: si n'hi ha, rearma el salt al codi (AppBridge.onSignedIn) i
@@ -207,6 +231,48 @@ class MainActivity : AppCompatActivity() {
                 // més a la consola (és el que fa que en surtin de repetides i que el mando agafi un número nou).
                 if (isPlayingPage(url)) return
                 loadConsolesProbe()?.let { script -> view.evaluateJavascript(script, null) }
+                loadCatalogProbe()?.let { script -> view.evaluateJavascript(script, null) }
+            }
+
+            /**
+             * Pàgina d'error pròpia, en català: el WebView només mostrava la pàgina grisa de Chromium («No s'ha pogut
+             * accedir al lloc web»), sense cap manera de tornar-ho a provar des del comandament.
+             */
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                super.onReceivedError(view, request, error)
+                if (!request.isForMainFrame) return
+                Log.i(TAG, "Error de xarxa ${error.errorCode} (${error.description}) a ${request.url}")
+                errorUrl = request.url.toString()
+                ErrorPage.show(view, request.url.toString())
+            }
+
+            /** Error del servidor (5xx) a la pàgina: el WebView també queda en blanc. */
+            override fun onReceivedHttpError(
+                view: WebView, request: WebResourceRequest, response: WebResourceResponse,
+            ) {
+                super.onReceivedHttpError(view, request, response)
+                if (!request.isForMainFrame || response.statusCode < 500) return
+                Log.i(TAG, "Error HTTP ${response.statusCode} a ${request.url}")
+                errorUrl = request.url.toString()
+                ErrorPage.show(view, request.url.toString())
+            }
+
+            /**
+             * El procés de render del WebView ha mort (memòria baixa, error de Chromium…). Sense això l'app es
+             * tancava de cop: es recrea l'activitat i l'estat es restaura, així que la pàgina torna a obrir-se.
+             */
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.i(TAG, "Procés de render del WebView mort (error=${detail.didCrash()})")
+                errorUrl = null
+                if (!RenderGuard.allowRecovery(this@MainActivity)) {
+                    // Mor en bucle: no es recrea l'activitat un cop rere l'altre
+                    Toast.makeText(this@MainActivity, R.string.error_render_loop, Toast.LENGTH_LONG).show()
+                    ui.post { if (!isFinishing && !isDestroyed) finish() }
+                    return true
+                }
+                Toast.makeText(this@MainActivity, R.string.error_render_gone, Toast.LENGTH_LONG).show()
+                ui.post { if (!isFinishing && !isDestroyed) recreate() }
+                return true
             }
         }
 
@@ -245,11 +311,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // La pantalla d'inici tria el destí: núvol (Game Pass), les consoles vinculades o una consola concreta
+        // La pantalla d'inici tria el destí: núvol (Game Pass), un joc del núvol, les consoles vinculades o una consola concreta
         val serverId = intent?.getStringExtra("consoleId")?.takeIf { Regex(SERVER_ID).matches(it) }
+        val gameSlug = intent?.getStringExtra("gameSlug")?.takeIf { Regex(GAME_SLUG).matches(it) }
+        val gameId = intent?.getStringExtra("productId")?.takeIf { Regex(GAME_ID).matches(it) }
         val mode = intent?.getStringExtra("mode")
         val url = intent?.data?.toString()?.takeIf { it.startsWith("https://www.xbox.com/") || it.startsWith("https://play.xbox.com/") }
             ?: if (serverId != null) consoleUrl(serverId)
+            else if (gameSlug != null && gameId != null) gameUrl(gameSlug, gameId)
             else when (mode) {
                 "consoles" -> CONSOLES_URL
                 "login" -> DEVICE_CODE_URL
@@ -260,7 +329,16 @@ class MainActivity : AppCompatActivity() {
         deviceCodeAttempted = savedInstanceState != null && savedInstanceState.getBoolean(STATE_DEVICE_CODE)
         // Recreada sobre la pàgina de codi (memòria, rotació): el flux continua obert
         codeLoginFlow = mode == "login" || deviceCodeAttempted
-        if (savedInstanceState == null) webView.loadUrl(url) else webView.restoreState(savedInstanceState)
+        // restoreState retorna null si no hi havia cap estat desat (p. ex. el procés ha mort sense que
+        // onSaveInstanceState s'hagi executat): sense el fallback, la pantalla quedava en blanc.
+        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
+            webView.loadUrl(url)
+        }
+
+        // «Enrere» (botó de l'app i fletxa del comandament): amb el dispatcher modern, com a la pantalla d'inici
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { handleBack() }
+        })
     }
 
     /**
@@ -271,7 +349,7 @@ class MainActivity : AppCompatActivity() {
      * «Enrere», es queda al login normal de Microsoft i no torna a saltar. L'intent es rearma quan la sessió s'inicia.
      */
     private fun maybeUseDeviceCode(view: WebView, url: String) {
-        if (!UiKit.isTv(this) || deviceCodeAttempted || sessionSeen || pastLogin) return
+        if (!UiKit.isTv(this) || errorShown || deviceCodeAttempted || sessionSeen || pastLogin) return
         // La pàgina de codi no es recarrega a si mateixa (seria un bucle de càrregues)
         if (url.startsWith(DEVICE_CODE_URL)) return
 
@@ -467,6 +545,13 @@ class MainActivity : AppCompatActivity() {
         null
     }
 
+    /** Sonda del catàleg (assets/catalog-probe.js): desa els jocs de la portada per a la graella de la pantalla d'inici. */
+    private fun loadCatalogProbe(): String? = try {
+        assets.open("catalog-probe.js").bufferedReader().use { it.readText() }
+    } catch (e: Exception) {
+        null
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 1) return   // el micròfon és el codi 1; el de notificacions no cal tractar-lo
@@ -498,8 +583,11 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(STATE_DEVICE_CODE, deviceCodeAttempted)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    /**
+     * «Enrere» del botó i de la fletxa del comandament. S'enllaça a l'[onCreate] amb l'[OnBackPressedDispatcher];
+     * abans es feia amb `onBackPressed`, que està descontinuat i es podia saltar.
+     */
+    private fun handleBack() {
         // En el flux de codi, un cop la sessió ja és oberta, «Enrere» va a la pantalla d'inici de l'app: abans
         // recorre l'historial del login i tornava a la pantalla d'iniciar sessió.
         if (codeLoginFlow && (sessionSeen || pastLogin) && !loginReturned) {

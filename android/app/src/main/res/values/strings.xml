@@ -9,6 +9,10 @@
     <string name="webview_old_update">Obre la Play Store</string>
     <string name="webview_old_no_store">No s\'ha trobat la Play Store: actualitza el WebView manualment.</string>
 
+    <!-- Pàgina d'error pròpia (si una pàgina no carrega o el procés del WebView mor) -->
+    <string name="error_render_gone">La pàgina s\'ha aturat: es torna a carregar</string>
+    <string name="error_render_loop">El WebView s\'ha aturat massa cops seguits: tanca l\'app i torna-la a obrir</string>
+
     <!-- RelayService (notificació en primer pla) -->
     <string name="relay_notification_title">xCloud Relay</string>
     <string name="relay_notification_text">Servei de relay actiu</string>

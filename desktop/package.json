@@ -21,6 +21,7 @@
       "main.mjs",
       "preload.cjs",
       "start.html",
+      "qr.js",
       "consoles-probe.js",
       "icon.png",
       "icon.ico",

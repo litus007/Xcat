@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -44,6 +46,9 @@ class ViewerActivity : AppCompatActivity() {
     /** true si s'ha obert des de la pantalla d'inici (que ja fa la cerca i l'elecció): en sortir, es torna allà. */
     private var directJoin = false
     private var deviceName: String? = null
+    /** Partida a la qual s'està connectat: si el WebView mor, es torna a obrir el visor a la mateixa. */
+    private var joinedIp: String? = null
+    private var joinedPort = 8787
     private val wifiKeeper by lazy { WifiKeeper(this) }
 
     private val assetLoader by lazy {
@@ -161,6 +166,8 @@ class ViewerActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun join(ip: String, port: Int) {
         if (webView != null) return
+        joinedIp = ip
+        joinedPort = port
 
         val wv = WebView(this)
         webView = wv
@@ -181,6 +188,52 @@ class ViewerActivity : AppCompatActivity() {
             // Aquest WebView només pot mostrar la pàgina inclosa a l'app
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 request.url.host != "appassets.androidplatform.net"
+
+            // Pàgina d'error pròpia, en català, amb «Torna-ho a provar»
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                super.onReceivedError(view, request, error)
+                if (!request.isForMainFrame) return
+                ErrorPage.show(view, request.url.toString())
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView, request: WebResourceRequest, response: WebResourceResponse,
+            ) {
+                super.onReceivedHttpError(view, request, response)
+                if (!request.isForMainFrame || response.statusCode < 500) return
+                ErrorPage.show(view, request.url.toString())
+            }
+
+            /**
+             * El procés del WebView ha mort: abans l'app es tancava o el visor quedava en negre. Es descarta el
+             * WebView mort i es torna a obrir el visor a la mateixa partida (o es torna a la llista).
+             */
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                val ip = joinedIp
+                val port = joinedPort
+                runOnUiThread {
+                    if (webView === view) {
+                        root.removeView(view)
+                        view.destroy()
+                        webView = null
+                    }
+                    if (!RenderGuard.allowRecovery(this@ViewerActivity)) {
+                        // Mor en bucle: no s'hi torna a recrear indefinidament
+                        Toast.makeText(this@ViewerActivity, R.string.error_render_loop, Toast.LENGTH_LONG).show()
+                        leaveViewer()
+                        return@runOnUiThread
+                    }
+                    Toast.makeText(this@ViewerActivity, R.string.error_render_gone, Toast.LENGTH_LONG).show()
+                    if (ip != null) join(ip, port) else leaveViewer()
+                }
+                return true
+            }
+
+            /** La pàgina ha carregat bé: una mort esporàdica anterior ja no compta per al límit. */
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                RenderGuard.steady(this@ViewerActivity)
+            }
         }
 
         val url = Uri.parse("https://appassets.androidplatform.net/assets/relay-viewer.html").buildUpon()

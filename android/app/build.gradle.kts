@@ -1,7 +1,18 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Signatura de l'APK de release amb el keystore propi. Els valors no es posen al repo: es llegeixen de
+// `android/keystore.properties` (ignorat per git) amb storeFile, storePassword, keyAlias i keyPassword.
+// Sense aquest fitxer el release queda sense signar, com abans (el debug ja és instal·lable).
+val keystoreProperties = Properties()
+val keystoreFile = rootProject.file("keystore.properties")
+val hasKeystore = keystoreFile.isFile
+if (hasKeystore) FileInputStream(keystoreFile).use { keystoreProperties.load(it) }
 
 android {
     namespace = "cat.xcloud"
@@ -15,10 +26,25 @@ android {
         versionName = "1.1.0"
     }
 
+    // BuildConfig.DEBUG: la depuració del WebView només s'activa a les compilacions de debug
+    buildFeatures { buildConfig = true }
+
+    signingConfigs {
+        if (hasKeystore) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile") ?: "release.keystore")
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Per distribuir-lo, signa'l amb el teu propi keystore. El debug ja és instal·lable.
+            // Signa'l amb el keystore propi si hi és; si no, queda sense signar
+            if (hasKeystore) signingConfig = signingConfigs.getByName("release")
         }
     }
 

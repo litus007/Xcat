@@ -7,10 +7,13 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowInsetsCompat
@@ -31,6 +34,14 @@ class StartWebActivity : AppCompatActivity() {
     private var webView: WebView? = null
     @Volatile private var scanning = false
     private val wifiKeeper by lazy { WifiKeeper(this) }
+
+    /** Comandament del mòbil: el televisor serveix el catàleg i el mòbil tria el joc. */
+    private val remote by lazy {
+        RemotePickServer(
+            html = { assets.open("remote.html").use { it.readBytes() } },
+            catalog = { getSharedPreferences("xcat", Context.MODE_PRIVATE).getString("catalog", "[]") ?: "[]" }
+        )
+    }
 
     private val assetLoader by lazy {
         WebViewAssetLoader.Builder()
@@ -58,6 +69,40 @@ class StartWebActivity : AppCompatActivity() {
             // Només es pot mostrar la pàgina inclosa a l'app
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 request.url.host != "appassets.androidplatform.net"
+
+            // Pàgina d'error pròpia, en català, amb «Torna-ho a provar» (abans sortia la pàgina grisa de Chromium)
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                super.onReceivedError(view, request, error)
+                if (!request.isForMainFrame) return
+                ErrorPage.show(view, request.url.toString())
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView, request: WebResourceRequest, response: WebResourceResponse,
+            ) {
+                super.onReceivedHttpError(view, request, response)
+                if (!request.isForMainFrame || response.statusCode < 500) return
+                ErrorPage.show(view, request.url.toString())
+            }
+
+            /** El procés del WebView ha mort: es torna a carregar la pantalla inclosa a l'app, sense bucle. */
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (!RenderGuard.allowRecovery(this@StartWebActivity)) {
+                    // Mor en bucle: no es recrea l'activitat un cop rere l'altre
+                    Toast.makeText(this@StartWebActivity, R.string.error_render_loop, Toast.LENGTH_LONG).show()
+                    finish()
+                    return true
+                }
+                Toast.makeText(this@StartWebActivity, R.string.error_render_gone, Toast.LENGTH_LONG).show()
+                runOnUiThread { if (!isFinishing && !isDestroyed) recreate() }
+                return true
+            }
+
+            /** La pàgina ha carregat bé: una mort esporàdica anterior ja no compta per al límit. */
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                RenderGuard.steady(this@StartWebActivity)
+            }
         }
         wv.addJavascriptInterface(Bridge(), "XcatAndroid")
         setContentView(wv)
@@ -120,6 +165,53 @@ class StartWebActivity : AppCompatActivity() {
         @JavascriptInterface
         fun consoles(): String =
             getSharedPreferences("xcat", Context.MODE_PRIVATE).getString("consoles", "[]") ?: "[]"
+
+        /** Jocs del Núvol desats (JSON: id, slug, title, art) per a la graella de la pantalla d'inici. */
+        @JavascriptInterface
+        fun catalog(): String =
+            getSharedPreferences("xcat", Context.MODE_PRIVATE).getString("catalog", "[]") ?: "[]"
+
+        /** Connecta directament a un joc del Núvol (play/launch/{slug}/{productId}). */
+        @JavascriptInterface
+        fun launchGame(slug: String, productId: String) {
+            if (!Regex(MainActivity.GAME_SLUG).matches(slug) || !Regex(MainActivity.GAME_ID).matches(productId)) return
+            runOnUiThread {
+                startActivity(
+                    Intent(this@StartWebActivity, MainActivity::class.java)
+                        .putExtra("mode", "cloud")
+                        .putExtra("gameSlug", slug)
+                        .putExtra("productId", productId)
+                )
+                finishAffinity()
+            }
+        }
+
+        /** Obre el comandament del mòbil (el PIN el mostra la pàgina). Retorna {ok, pin, port, urls}. */
+        @JavascriptInterface
+        fun remoteStart(): String {
+            return try {
+                val port = remote.start(8790)
+                JSONObject()
+                    .put("ok", port > 0)
+                    .put("pin", remote.pin)
+                    .put("port", port)
+                    .put("urls", JSONArray(remote.lanUrls()))
+                    .toString()
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).toString()
+            }
+        }
+
+        /** Estat del comandament: {state: waiting|paired|picked, device, game{id,slug}}. */
+        @JavascriptInterface
+        fun remoteStatus(): String {
+            return try { remote.status().toString() } catch (e: Exception) { "{}" }
+        }
+
+        @JavascriptInterface
+        fun remoteStop() {
+            try { remote.stop() } catch (e: Exception) {}
+        }
 
         /** Connecta directament a una consola (play/consoles/launch/{serverId}). */
         @JavascriptInterface
@@ -194,5 +286,11 @@ class StartWebActivity : AppCompatActivity() {
 
     override fun onPause() { super.onPause(); webView?.onPause(); wifiKeeper.release() }
     override fun onResume() { super.onResume(); webView?.onResume(); wifiKeeper.acquire() }
-    override fun onDestroy() { wifiKeeper.release(); webView?.destroy(); webView = null; super.onDestroy() }
+    override fun onDestroy() {
+        wifiKeeper.release()
+        try { remote.stop() } catch (e: Exception) {}
+        webView?.destroy()
+        webView = null
+        super.onDestroy()
+    }
 }

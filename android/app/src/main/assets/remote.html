@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<title>xCloud Català · comandament</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0b">
+<style>
+  :root {
+    color-scheme: dark;
+    --lime: #9bf00b;
+    --green: #107c10;
+    --text: #fff;
+    --muted: #9aa89a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text); background: #0b0b0b;
+    font: 15px/1.4 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+    padding: 16px 14px 18px;
+    padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo { width: 40px; height: 40px; flex: none; display: grid; align-items: center; justify-items: center; place-items: center; background: var(--green); }
+  .logo svg { width: 24px; height: 24px; }
+  h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+  header p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+
+  /* ---------- PIN ---------- */
+  #gate { max-width: 420px; margin: 8vh auto 0; text-align: center; }
+  #gate h2 { margin: 0 0 6px; font-size: 22px; }
+  #gate p { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+  #pin {
+    width: 100%; padding: 16px 12px; text-align: center; letter-spacing: .35em;
+    font: 700 30px/1 'Segoe UI', system-ui, Roboto, Arial, sans-serif; font-variant-numeric: tabular-nums;
+    color: #000; background: #fff; border: 3px solid #000; outline: none; border-radius: 0;
+  }
+  #pin:focus { border-color: var(--lime); }
+  .btn {
+    width: 100%; margin-top: 14px; padding: 16px; border: 0; border-radius: 0; cursor: pointer;
+    font: 800 16px/1 inherit; text-transform: uppercase; letter-spacing: .03em;
+    color: #000; background: var(--lime);
+  }
+  .btn:active { background: #b6ff2b; }
+  .btn:disabled { opacity: .55; }
+
+  /* ---------- Graella ---------- */
+  #games { display: none; }
+  .tiles { display: grid; gap: 10px; grid-gap: 10px; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+  .tile {
+    position: relative; display: block; width: 100%; padding: 0; overflow: hidden; cursor: pointer;
+    border: 2px solid transparent; background: #111; color: #fff; font: inherit; text-align: left;
+  }
+  /* Caràtula 3:4 amb padding-bottom: es veu igual als navegadors antics, que no tenen `aspect-ratio`. */
+  .tile .artbox { position: relative; display: block; width: 100%; height: 0; padding-bottom: 133.333%; overflow: hidden; background: #262626; }
+  .tile img, .tile .noart { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; }
+  .tile img { object-fit: cover; background: #262626; }
+  .tile .noart { display: grid; align-items: center; justify-items: center; place-items: center; background: #0b2f0b; color: var(--lime); font-size: 34px; font-weight: 800; }
+  .tile .nm {
+    display: block; padding: 7px 9px; font-size: 12.5px; font-weight: 600; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tile:active { border-color: var(--lime); }
+  .tile.sent { border-color: var(--green); }
+  .tile.sent::after {
+    content: "✔"; position: absolute; top: 6px; right: 6px; width: 26px; height: 26px;
+    display: grid; align-items: center; justify-items: center; place-items: center; background: var(--green); color: #fff; font-size: 15px; font-weight: 700;
+  }
+
+  .msg { min-height: 1.4em; margin-top: 12px; text-align: center; font-weight: 600; font-size: 14px; color: #ff9a9a; }
+  .msg.ok { color: var(--lime); }
+  .foot { margin-top: 18px; text-align: center; font-size: 12.5px; color: var(--muted); }
+  .link { color: var(--muted); background: none; border: 0; font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+  .hint { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+      <rect x="3" y="3" width="7.5" height="7.5"/><rect x="13.5" y="3" width="7.5" height="7.5"/>
+      <rect x="3" y="13.5" width="7.5" height="7.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5"/>
+    </svg>
+  </div>
+  <div>
+    <h1>xCloud Català</h1>
+    <p id="sub">Comandament de la tele</p>
+  </div>
+</header>
+
+<!-- Entrada del PIN que mostra el televisor -->
+<section id="gate">
+  <h2>Escriu el PIN de la tele</h2>
+  <p>El trobaràs a «Jocs del Núvol → Tria el joc des del mòbil».</p>
+  <input id="pin" type="tel" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······" aria-label="PIN de la tele">
+  <button class="btn" id="enter">Endavant</button>
+  <div id="gmsg" class="msg"></div>
+</section>
+
+<!-- Graella de jocs -->
+<section id="games">
+  <p class="hint">Toca un joc i començarà a la tele.</p>
+  <div class="tiles" id="tiles"></div>
+  <div id="tmsg" class="msg"></div>
+  <div class="foot"><button class="link" id="change">Canvia de PIN</button></div>
+</section>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var PIN_KEY = 'xcat.remote.pin';
+
+  // Nom que veurà la tele («Mòbil connectat: Android»)
+  var ua = navigator.userAgent || '';
+  var device = /iPhone|iPad|iPod/i.test(ua) ? 'iPhone' : /Android/i.test(ua) ? 'Android' : 'Navegador';
+
+  var pin = '';
+  var games = [];
+  var picking = false;
+
+  function setMsg(box, text, ok) {
+    box.textContent = text || '';
+    box.className = 'msg' + (ok ? ' ok' : '');
+  }
+
+  function showGate(message) {
+    $('games').style.display = 'none';
+    $('gate').style.display = 'block';
+    $('sub').textContent = 'Comandament de la tele';
+    if (message) setMsg($('gmsg'), message);
+    $('pin').focus();
+  }
+
+  function showGames() {
+    $('gate').style.display = 'none';
+    $('games').style.display = 'block';
+    $('sub').textContent = 'Tria el joc per a la tele';
+    window.scrollTo(0, 0);
+  }
+
+  function urlParam(name) {
+    var query = String(location.search || '').replace(/^\?/, '');
+    var parts = query ? query.split('&') : [];
+    for (var i = 0; i < parts.length; i++) {
+      var at = parts[i].indexOf('=');
+      var key = decodeURIComponent((at < 0 ? parts[i] : parts[i].slice(0, at)).replace(/\+/g, ' '));
+      if (key === name) return decodeURIComponent((at < 0 ? '' : parts[i].slice(at + 1)).replace(/\+/g, ' '));
+    }
+    return null;
+  }
+
+  function artFallback(title) {
+    var d = document.createElement('div');
+    d.className = 'noart';
+    d.textContent = String(title || '?').trim().charAt(0).toUpperCase();
+    return d;
+  }
+
+  function render() {
+    var box = $('tiles');
+    box.textContent = '';
+    if (!games.length) {
+      setMsg($('tmsg'), 'La tele no té cap joc desat: obre el Núvol un cop a la tele i torna-ho a provar.');
+      return;
+    }
+    setMsg($('tmsg'), '');
+    for (var i = 0; i < games.length; i++) {
+      var g = games[i];
+      var b = document.createElement('button');
+      b.className = 'tile';
+      b.type = 'button';
+
+      var art = document.createElement('span');
+      art.className = 'artbox';
+      if (g.art) {
+        var img = new Image();
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.onerror = (function (game) {
+          return function () {
+            if (this.parentNode) this.parentNode.replaceChild(artFallback(game.title), this);
+          };
+        })(g);
+        img.src = g.art;
+        art.appendChild(img);
+      } else {
+        art.appendChild(artFallback(g.title));
+      }
+      b.appendChild(art);
+
+      var nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = g.title;
+      b.appendChild(nm);
+
+      b.onclick = (function (game, button) { return function () { pick(game, button); }; })(g, b);
+      box.appendChild(b);
+    }
+  }
+
+  function pick(game, button) {
+    if (picking) return;
+    picking = true;
+    setMsg($('tmsg'), '');
+
+    fetch('/api/pick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: pin, id: game.id, slug: game.slug, device: device }),
+    }).then(function (r) {
+      if (r.status === 401) throw new Error('PIN');
+      if (r.status === 429) throw new Error('LOCK');
+      if (!r.ok) throw new Error('KO');
+      return r.json();
+    }).then(function () {
+      var sent = document.querySelectorAll('.tile.sent');
+      for (var i = 0; i < sent.length; i++) sent[i].classList.remove('sent');
+      button.classList.add('sent');
+      setMsg($('tmsg'), 'Enviat a la tele: ' + game.title, true);
+      if (navigator.vibrate) navigator.vibrate(30);
+    }).catch(function (e) {
+      var why = e && e.message === 'PIN' ? 'El PIN ja no és vàlid: torna a connectar.'
+        : e && e.message === 'LOCK' ? 'Massa intents seguits. Espera un minut.'
+        : 'No s\'ha pogut enviar. Comprova que ets a la mateixa Wi-Fi.';
+      setMsg($('tmsg'), why);
+    }).then(function () {
+      picking = false;
+    });
+  }
+
+  function connect(value) {
+    var clean = String(value || '').replace(/\D/g, '').slice(0, 6);
+    if (clean.length !== 6) { setMsg($('gmsg'), 'El PIN té 6 xifres.'); return; }
+
+    var button = $('enter');
+    button.disabled = true;
+    setMsg($('gmsg'), '');
+
+    fetch('/api/catalog?pin=' + encodeURIComponent(clean) + '&device=' + encodeURIComponent(device))
+      .then(function (r) {
+        if (r.status === 401) throw new Error('PIN');
+        if (r.status === 429) throw new Error('LOCK');
+        if (!r.ok) throw new Error('KO');
+        return r.json();
+      })
+      .then(function (data) {
+        pin = clean;
+        games = (data && data.games) || [];
+        try { sessionStorage.setItem(PIN_KEY, pin); } catch (e) {}
+        render();
+        showGames();
+      })
+      .catch(function (e) {
+        var why = e && e.message === 'PIN' ? 'PIN incorrecte.'
+          : e && e.message === 'LOCK' ? 'Massa intents seguits. Espera un minut.'
+          : 'No s\'ha pogut connectar amb la tele.';
+        setMsg($('gmsg'), why);
+      })
+      .then(function () { button.disabled = false; });
+  }
+
+  $('enter').onclick = function () { connect($('pin').value); };
+  $('pin').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') connect($('pin').value);
+  });
+  $('pin').addEventListener('input', function () {
+    this.value = this.value.replace(/\D/g, '').slice(0, 6);
+  });
+  $('change').onclick = function () {
+    try { sessionStorage.removeItem(PIN_KEY); } catch (e) {}
+    $('pin').value = '';
+    showGate('');
+  };
+
+  // El codi QR de la tele porta el PIN a l'adreça (?pin=…): s'hi connecta sol, sense escriure res.
+  // El PIN recordat només s'escriu al camp, perquè pot haver caducat (canvia cada cop que s'obre el panell).
+  var fromUrl = urlParam('pin') || '';
+  var remembered = '';
+  try { remembered = sessionStorage.getItem(PIN_KEY) || ''; } catch (e) {}
+
+  if (fromUrl) {
+    $('pin').value = fromUrl;
+    connect(fromUrl);
+  } else {
+    if (remembered) $('pin').value = remembered;
+    $('pin').focus();
+  }
+})();
+</script>
+</body>
+</html>

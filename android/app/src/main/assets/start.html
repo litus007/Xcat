@@ -4,6 +4,46 @@
 <meta charset="utf-8">
 <title>xCloud Català</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Avís si aquesta versió de la pàgina no arrenca al WebView de la tele. Sense això, si el script petava, les
+     targetes es veien igualment però no responien i no hi havia cap pista del motiu. -->
+<script>
+(function bootAlert() {
+  var shown = false;
+  function show(why) {
+    if (shown) return;
+    shown = true;
+    var box = document.getElementById('booterr');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'booterr';
+      var text = document.createElement('div');
+      var title = document.createElement('b');
+      title.textContent = 'Aquesta pantalla no s\'ha pogut carregar del tot';
+      var detail = document.createElement('small');
+      detail.textContent = 'Si prems una opció i no passa res, aquesta tele no entén la pàgina. Detall: ' + (why || 'desconegut');
+      text.appendChild(title);
+      text.appendChild(detail);
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = 'Amaga';
+      close.onclick = function () { box.className = 'booterr'; };
+      box.appendChild(text);
+      box.appendChild(close);
+      (document.body || document.documentElement).appendChild(box);
+    }
+    box.className = 'booterr show';
+  }
+  window.__xcatAlert = show;
+  window.addEventListener('error', function (e) {
+    // Un recurs que no carrega (qr.js) no és greu: només interessen els errors del codi.
+    if (e && e.target && e.target.nodeType) return;
+    show((e && e.message) || 'error de càrrega');
+  });
+  window.addEventListener('unhandledrejection', function () { show('error de càrrega'); });
+  // Si al cap de 8 s el codi no ha arribat al final, s'ha aturat a mig camí pel WebView antic.
+  setTimeout(function () { if (!window.__xcatBooted) show('el codi no ha acabat d\'arrencar'); }, 8000);
+})();
+</script>
 <style>
   :root {
     color-scheme: dark;
@@ -22,37 +62,42 @@
   }
 
   /* ---------- Fons ---------- */
-  #bg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  /* `inset` no existeix al WebView antic (Chromium < 87): sempre amb top/right/bottom/left a sota. */
+  #bg { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; width: 100%; height: 100%; display: block; }
   .vignette {
-    position: fixed; inset: 0; pointer-events: none;
+    position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; pointer-events: none;
     background: radial-gradient(ellipse at 50% 40%, transparent 30%, rgba(0,0,0,.82) 100%);
   }
 
   /* ---------- Estructura: tot ocupa la pantalla ---------- */
   main {
     position: relative; z-index: 2; height: 100%; overflow-y: auto; overflow-x: hidden;
-    display: flex; flex-direction: column; gap: clamp(12px, 2.2vh, 26px);
+    display: flex; flex-direction: column;
+    /* Valors plans per al WebView antic; les línies de sota els milloren si `clamp()`/`max()` hi existeixen. */
+    gap: 14px; padding: 18px 16px 16px;
+    gap: clamp(12px, 2.2vh, 26px);
     padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
   main::-webkit-scrollbar { display: none; }
 
   .brand { flex: none; text-align: center; }
   .brand h1 {
-    margin: 0; font-size: clamp(22px, min(4.6vw, 6.4vh), 42px); font-weight: 700;
+    margin: 0; font-size: 28px; font-size: clamp(22px, min(4.6vw, 6.4vh), 42px); font-weight: 700;
     letter-spacing: -.01em; line-height: 1.15;
   }
-  .brand p { margin: 4px 0 0; font-size: clamp(12px, 1.6vw, 16px); color: var(--muted); }
+  .brand p { margin: 4px 0 0; font-size: 13px; font-size: clamp(12px, 1.6vw, 16px); color: var(--muted); }
 
   /* ---------- Les tres opcions ---------- */
   .cards {
     flex: 1 1 auto; min-height: 0;
-    width: min(1160px, 100%); margin: 0 auto;
-    display: grid; gap: clamp(10px, 1.4vh, 16px);
+    width: 100%; max-width: 1160px; margin: 0 auto;
+    display: grid; gap: 12px; grid-gap: 12px; gap: clamp(10px, 1.4vh, 16px);
     grid-auto-rows: 1fr;
   }
   .pick {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: clamp(8px, 1.6vh, 18px); width: 100%; height: 100%; min-height: 0;
+    gap: 10px; gap: clamp(8px, 1.6vh, 18px); width: 100%; height: 100%; min-height: 0;
+    padding: 18px 16px;
     padding: clamp(14px, 2.4vh, 28px) clamp(14px, 2vw, 26px);
     border: 0; border-radius: 0; cursor: pointer; color: inherit; font: inherit; text-align: center;
     background: #0d0d0d; box-shadow: inset 0 0 0 1px #262626;
@@ -64,8 +109,9 @@
   .pick:disabled { cursor: default; opacity: .55; }
 
   .pick .ico {
-    flex: none; width: clamp(56px, min(21vw, 12vh), 116px); height: clamp(56px, min(21vw, 12vh), 116px);
-    display: grid; place-items: center; border-radius: 50%;
+    flex: none; width: 72px; height: 72px;
+    width: clamp(56px, min(21vw, 12vh), 116px); height: clamp(56px, min(21vw, 12vh), 116px);
+    display: grid; align-items: center; justify-items: center; place-items: center; border-radius: 50%;
   }
   .pick .ico svg { width: 66%; height: 66%; }
   .pick.cloud .ico { background: var(--green); }
@@ -73,8 +119,8 @@
   .pick.net .ico { background: #04463a; }
 
   .pick .txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .pick .title { font-size: clamp(16px, min(2.4vw, 3vh), 24px); font-weight: 700; line-height: 1.2; }
-  .pick .sub { font-size: clamp(12px, min(1.5vw, 2vh), 15px); color: var(--muted); }
+  .pick .title { font-size: 18px; font-size: clamp(16px, min(2.4vw, 3vh), 24px); font-weight: 700; line-height: 1.2; }
+  .pick .sub { font-size: 13px; font-size: clamp(12px, min(1.5vw, 2vh), 15px); color: var(--muted); }
   .pick .tag {
     margin-top: 2px; align-self: center; font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase;
     color: #000; background: #ffd800; padding: 2px 8px;
@@ -86,18 +132,18 @@
     main { justify-content: center; }
     .cards {
       flex: 0 0 auto; grid-template-columns: repeat(3, minmax(0, 1fr));
-      height: clamp(150px, 22vh, 230px);
+      height: 180px; height: clamp(150px, 22vh, 230px);
     }
     /* Icona a l'esquerra i text a la dreta: la targeta queda ampla i baixa */
     .pick {
       flex-direction: row; justify-content: flex-start; text-align: left;
-      gap: clamp(12px, 1.4vw, 20px);
-      padding: clamp(12px, 1.8vh, 22px) clamp(14px, 1.6vw, 24px);
+      gap: 14px; gap: clamp(12px, 1.4vw, 20px);
+      padding: 16px; padding: clamp(12px, 1.8vh, 22px) clamp(14px, 1.6vw, 24px);
     }
-    .pick .ico { width: clamp(52px, 4.6vw, 72px); height: clamp(52px, 4.6vw, 72px); }
+    .pick .ico { width: 60px; height: 60px; width: clamp(52px, 4.6vw, 72px); height: clamp(52px, 4.6vw, 72px); }
     .pick .txt { align-items: flex-start; }
-    .pick .title { font-size: clamp(17px, 1.5vw, 22px); }
-    .pick .sub { font-size: clamp(12px, 1vw, 14px); }
+    .pick .title { font-size: 18px; font-size: clamp(17px, 1.5vw, 22px); }
+    .pick .sub { font-size: 13px; font-size: clamp(12px, 1vw, 14px); }
   }
 
   /* ---------- Peu ---------- */
@@ -119,22 +165,59 @@
   .link.classic { opacity: 0; visibility: hidden; pointer-events: none; }
   .link.classic.show { opacity: 1; visibility: visible; pointer-events: auto; }
 
+  /* ---------- Avís si la pàgina no arrenca ---------- */
+  /* Només surt si el script peta o no acaba d'arrencar (teles amb WebView antic). Al navegador modern no es veu
+     mai, així que el disseny no canvia gens. */
+  .booterr {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: none;
+    padding: 12px 16px; color: #1a1a00; background: #ffd800;
+    font: 600 14px/1.35 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+    box-shadow: 0 -6px 22px rgba(0,0,0,.55);
+  }
+  .booterr.show { display: flex; align-items: flex-start; }
+  .booterr > div { flex: 1; }
+  .booterr b { display: block; font-size: 15px; }
+  .booterr small { display: block; margin-top: 3px; font-weight: 500; word-break: break-word; }
+  .booterr button {
+    margin-left: 12px; flex: none; border: 0; background: #000; color: #fff;
+    font: 700 13px/1 inherit; padding: 9px 12px; cursor: pointer;
+  }
+
+  /* ---------- Fallbacks per al WebView antic: `gap` als contenidors flex ---------- */
+  /* El JS marca `html.no-flexgap` si `gap` no fa espai (Chromium < 84). Aquests marges fan la feina; al
+     navegador modern la classe no hi és i el disseny queda exactament igual. */
+  html.no-flexgap .brand { margin-bottom: 14px; }
+  html.no-flexgap .pick .ico { margin-bottom: 10px; }
+  html.no-flexgap .pick .txt > * + * { margin-top: 3px; }
+  html.no-flexgap .foot > * { margin: 5px 11px; }
+  html.no-flexgap .skip .switch { margin-right: 10px; }
+  html.no-flexgap .link > * + * { margin-left: 8px; }
+  html.no-flexgap .card header > * + * { margin-left: 16px; }
+  html.no-flexgap .host > * + * { margin-left: 14px; }
+  html.no-flexgap .badge > * + * { margin-left: 6px; }
+  @media (min-width: 780px) {
+    html.no-flexgap .pick .ico { margin: 0 14px 0 0; }
+    html.no-flexgap .pick .txt { margin-top: 0; }
+  }
+
   .switch { position: relative; width: 42px; height: 24px; flex: none; }
-  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
-  .switch i { position: absolute; inset: 0; background: #616161; }
+  .switch input { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+  .switch i { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; background: #616161; }
   .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; background: #fff; transition: transform .2s; }
   .switch input:checked + i { background: var(--green); }
   .switch input:checked + i::after { transform: translateX(18px); }
   .switch input:focus-visible + i { outline: 2px solid #fff; outline-offset: 2px; }
 
   /* ---------- Panell de joc remot ---------- */
-  .panel { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center;
+  /* Sense `inset` el panell es quedava a la posició estàtica (fora de la pantalla) i semblava que no s'obrís res. */
+  .panel { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center;
+    padding: 14px;
     padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     background: rgba(0,0,0,.72); }
   .panel.open { display: flex; animation: fade .2s ease both; }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
   .card {
-    width: min(700px, 100%); max-height: 100%; overflow: auto; border-radius: 0; padding: 22px 24px 20px;
+    width: 100%; max-width: 700px; max-height: 100%; overflow: auto; border-radius: 0; padding: 22px 24px 20px;
     background: #fff; color: #000; border-top: 4px solid var(--green); box-shadow: 0 30px 80px rgba(0,0,0,.6);
     animation: pop .3s cubic-bezier(.2,.9,.25,1.1) both;
   }
@@ -143,7 +226,7 @@
   .card::-webkit-scrollbar-thumb { background: #999; }
 
   .card header { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
-  .card header .hico { width: 56px; height: 56px; flex: none; display: grid; place-items: center; background: var(--green); }
+  .card header .hico { width: 56px; height: 56px; flex: none; display: grid; align-items: center; justify-items: center; place-items: center; background: var(--green); }
   .card header .hico svg { width: 38px; height: 38px; }
   .card h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
   .card header p { margin: 2px 0 0; color: #616161; font-size: 14px; }
@@ -155,12 +238,12 @@
   .chip:hover { background: #f2f2f2; text-decoration: underline; }
   .chip:disabled { opacity: .5; cursor: default; text-decoration: none; }
 
-  .hosts { display: grid; gap: 10px; }
+  .hosts { display: grid; gap: 10px; grid-gap: 10px; }
   .host { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 12px 14px; cursor: pointer;
     border: 2px solid transparent; background: #f2f2f2; color: #000; font: inherit; }
   .host:hover { box-shadow: inset 4px 0 0 var(--green); }
   .host.sel { border-color: var(--green); background: #fff; }
-  .host .av { width: 46px; height: 46px; flex: none; display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #fff; background: var(--green); }
+  .host .av { width: 46px; height: 46px; flex: none; display: grid; align-items: center; justify-items: center; place-items: center; font-weight: 800; font-size: 19px; color: #fff; background: var(--green); }
   .host .info { flex: 1; min-width: 0; }
   .host .info b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .host .info small { color: #616161; }
@@ -170,7 +253,7 @@
 
   .scan { display: flex; align-items: center; gap: 14px; padding: 14px; background: #f2f2f2; }
   .radar { position: relative; width: 34px; height: 34px; flex: none; }
-  .radar i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--green); animation: ping 1.8s ease-out infinite; }
+  .radar i { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; border-radius: 50%; border: 2px solid var(--green); animation: ping 1.8s ease-out infinite; }
   .radar i:nth-child(2) { animation-delay: .9s; }
   @keyframes ping { 0% { transform: scale(.100); opacity: .8; } 100% { transform: scale(1.35); opacity: 0; } }
   .empty { padding: 14px; background: #f2f2f2; }
@@ -198,6 +281,8 @@
   /* Accions del panell de consoles: dos botons amb icona (web d'Xbox i login des del mòbil) */
   .actions { display: grid; gap: 10px; margin-top: 10px; }
   @media (min-width: 560px) { .actions { grid-template-columns: 1fr 1fr; } }
+  /* Un sol botó: ocupa tota l'amplada (si no, en quedaria mitja) */
+  .actions.single { grid-template-columns: 1fr; }
   .action {
     display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
     border: 2px solid #000; background: #fff; color: #000; padding: 13px 16px;
@@ -208,11 +293,57 @@
   .action:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--lime); }
   .action.primary { background: #000; color: #fff; }
   .action.primary:hover { background: #262626; }
-  #msg, #cmsg { min-height: 1.5em; margin-top: 10px; text-align: center; color: #c10404; font-weight: 600; }
-  #msg.ok, #cmsg.ok { color: var(--green); }
+  #msg, #cmsg, #gmsg, #rmsg { min-height: 1.5em; margin-top: 10px; text-align: center; color: #c10404; font-weight: 600; }
+  #msg.ok, #cmsg.ok, #gmsg.ok, #rmsg.ok { color: var(--green); }
+
+  /* ---------- Panell de jocs del Núvol ---------- */
+  .card.wide { width: 100%; max-width: 1080px; }
+  .tiles {
+    display: grid; gap: 10px; gap: clamp(8px, 1.2vh, 14px);
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(clamp(96px, 10vw, 148px), 1fr));
+  }
+  .tiles > .scan, .tiles > .empty { grid-column: 1 / -1; }
+  .tile {
+    display: block; width: 100%; padding: 0; overflow: hidden; cursor: pointer; text-align: left;
+    border: 2px solid transparent; background: #111; color: #fff; font: inherit;
+    transition: border-color .15s ease;
+  }
+  /* Caràtula 3:4 sense `aspect-ratio` (no existeix al WebView antic): una caixa amb padding-bottom del 133,33%
+     i la imatge posicionada a dins. Dona la mateixa mida a qualsevol WebView. */
+  .tile .artbox { position: relative; display: block; width: 100%; height: 0; padding-bottom: 133.333%; overflow: hidden; background: #262626; }
+  .tile .art, .tile .noart { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  .tile .art { object-fit: cover; background: #262626; }
+  .tile .noart { display: grid; align-items: center; justify-items: center; place-items: center; background: #0b2f0b; color: var(--lime); font-size: 30px; font-weight: 800; }
+  .tile .nm {
+    display: block; padding: 7px 9px; font-size: 12.5px; font-weight: 600; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tile:hover { border-color: var(--lime); }
+  .tile:focus-visible { outline: none; border-color: var(--lime); box-shadow: 0 0 0 3px #000, 0 0 0 6px var(--lime); }
+
+  /* ---------- Comandament del mòbil ---------- */
+  .rline { display: flex; align-items: baseline; gap: 14px; padding: 10px 14px; background: #f2f2f2; margin-bottom: 8px; }
+  .rline span { flex: none; min-width: 76px; color: #616161; font-size: 13px; }
+  .rline b { font-size: 16px; word-break: break-all; font-variant-numeric: tabular-nums; }
+  .rline b.rpin { font-size: 30px; letter-spacing: .16em; }
+  .rstatus { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 15px; font-weight: 600; }
+  .rstatus i { width: 12px; height: 12px; flex: none; border-radius: 50%; background: #b3b3b3; }
+  .rstatus.live i { background: var(--green); animation: breathe 1.5s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .3; } }
+  .rgame { display: grid; align-items: center; justify-items: center; place-items: center; background: #111; }
+  .rgame img { width: 100%; max-height: 46vh; object-fit: contain; }
+  .rgame .noart { display: grid; align-items: center; justify-items: center; place-items: center; width: 100%; min-height: 210px; aspect-ratio: 16 / 9; background: #0b2f0b; color: var(--lime); font-size: 64px; font-weight: 800; }
+  .rgame-t { margin: 14px 0 0; font-size: 26px; font-weight: 700; text-align: center; }
+  .rgame-s { margin: 4px 0 0; text-align: center; color: #616161; }
+  /* QR + adreça i PIN: el mòbil s'hi connecta escanejant, sense escriure res */
+  .rpair { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+  .rqr { flex: none; padding: 10px; background: #fff; border: 1px solid #ddd; }
+  .rqr canvas { display: block; width: 174px; height: 174px; image-rendering: pixelated; }
+  .rpair-txt { flex: 1 1 260px; min-width: 0; }
 
   @media (prefers-reduced-motion: reduce) {
-    .pick, .dot.live { animation: none; }
+    .pick, .dot.live, .rstatus.live i { animation: none; }
   }
 </style>
 </head>
@@ -380,7 +511,153 @@
   </div>
 </div>
 
+<!-- Panell de jocs del Núvol -->
+<div class="panel" id="gpanel" aria-hidden="true">
+  <div class="card wide" role="dialog" aria-labelledby="gtitle">
+    <header>
+      <div class="hico">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="3" width="7.5" height="7.5" fill="none" stroke="#fff" stroke-width="2"/>
+          <rect x="13.5" y="3" width="7.5" height="7.5" fill="none" stroke="#fff" stroke-width="2"/>
+          <rect x="3" y="13.5" width="7.5" height="7.5" fill="none" stroke="#fff" stroke-width="2"/>
+          <rect x="13.5" y="13.5" width="7.5" height="7.5" fill="none" stroke="#fff" stroke-width="2"/>
+        </svg>
+      </div>
+      <div>
+        <h2 id="gtitle">Jocs del Núvol</h2>
+        <p>Tria un joc i comença a jugar</p>
+      </div>
+      <button class="icon-btn" id="gclose" aria-label="Tanca">✕</button>
+    </header>
+
+    <div class="tiles" id="tiles"></div>
+
+    <p class="hint">La llista es desa quan obres el Núvol des de l'app. Si un joc no hi surt, obre la web d'Xbox i torna aquí.</p>
+
+    <div class="actions">
+      <button class="action" id="gremote">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="7" y="2.5" width="10" height="19" rx="2"/>
+          <path d="M10.5 5h3"/>
+          <circle cx="12" cy="18.2" r="1.1" fill="currentColor" stroke="none"/>
+        </svg>
+        <span>Tria el joc des del mòbil</span>
+      </button>
+      <button class="action" id="gweb">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2.5" y="4.5" width="19" height="12.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M8 21h8M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M10.8 8.4v4.8l4-2.4z" fill="currentColor"/>
+        </svg>
+        <span>Obre la web d'Xbox (catàleg complet)</span>
+      </button>
+    </div>
+    <div id="gmsg"></div>
+  </div>
+</div>
+
+<!-- Panell del comandament del mòbil -->
+<div class="panel" id="rpanel" aria-hidden="true">
+  <div class="card" role="dialog" aria-labelledby="rtitle">
+    <header>
+      <div class="hico">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.8">
+          <rect x="7" y="2.5" width="10" height="19" rx="2"/>
+          <path d="M10.5 5h3"/>
+          <circle cx="12" cy="18.2" r="1.1" fill="#fff" stroke="none"/>
+        </svg>
+      </div>
+      <div>
+        <h2 id="rtitle">Comandament del mòbil</h2>
+        <p>Tria el joc des del telèfon</p>
+      </div>
+      <button class="icon-btn" id="rclose" aria-label="Tanca">✕</button>
+    </header>
+
+    <div id="rwait">
+      <p class="hint" style="margin-top:0">Escaneja el codi amb el mòbil (a la mateixa Wi-Fi) i tria el joc:</p>
+      <div class="rpair">
+        <div class="rqr" id="rqrbox" hidden><canvas id="rqr" aria-label="Codi QR per connectar el mòbil"></canvas></div>
+        <div class="rpair-txt">
+          <div class="rline"><span>Adreça</span><b id="raddr">—</b></div>
+          <div class="rline"><span>PIN</span><b id="rpin" class="rpin">······</b></div>
+          <div class="rstatus" id="rstatus"><i></i><span id="rstatusText">Esperant el mòbil…</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="rlaunch" hidden>
+      <div class="rgame">
+        <img id="rart" alt="" hidden>
+        <div id="rnoart" class="noart" hidden>?</div>
+      </div>
+      <p class="rgame-t" id="rgametitle">—</p>
+      <p class="rgame-s">Obrint la partida a la tele…</p>
+    </div>
+
+    <div id="rmsg"></div>
+  </div>
+</div>
+
+<!-- Generador de codis QR (qrcode-generator, MIT). Si no es pot carregar, el panell mostra igualment l'adreça i el PIN. -->
+<script src="qr.js"></script>
 <script>
+/* ---------- Reparacions per al WebView antic de les teles ---------- */
+// El WebView de moltes teles (Android 8-11, sovint sense actualitzar) no té `Element.append`/`replaceWith`,
+// `NodeList.forEach`, `Array.from`/`includes` ni `URLSearchParams`. Sense aquests pedaços el script petava a mig
+// carregar i cap de les tres targetes responia: s'apretava una opció i no passava res.
+(function compat() {
+  var el = Element.prototype;
+  if (!el.append) el.append = function () {
+    for (var i = 0; i < arguments.length; i++) {
+      var node = arguments[i];
+      this.appendChild(node && node.nodeType ? node : document.createTextNode(String(node)));
+    }
+  };
+  if (!el.replaceWith) el.replaceWith = function (node) {
+    if (this.parentNode) this.parentNode.replaceChild(node, this);
+  };
+  if (!el.remove) el.remove = function () { if (this.parentNode) this.parentNode.removeChild(this); };
+  if (!el.closest) el.closest = function (sel) {
+    var node = this;
+    while (node && node.nodeType === 1) {
+      var match = node.matches || node.msMatchesSelector || node.webkitMatchesSelector;
+      if (match && match.call(node, sel)) return node;
+      node = node.parentNode;
+    }
+    return null;
+  };
+  if (window.NodeList && !NodeList.prototype.forEach) NodeList.prototype.forEach = Array.prototype.forEach;
+  if (!Array.from) Array.from = function (list) { return Array.prototype.slice.call(list); };
+  if (!Array.prototype.includes) Array.prototype.includes = function (value) { return this.indexOf(value) !== -1; };
+  // El WebView antic tampoc no fa espai amb `gap` als contenidors flex: es mesura un cop i, si no hi és, la
+  // classe `no-flexgap` activa els marges de reserva del CSS (al navegador modern no s'activa mai).
+  try {
+    var gapBox = document.createElement('div');
+    gapBox.style.cssText = 'display:flex;flex-direction:column;gap:9px;position:absolute;top:-9999px;left:-9999px;visibility:hidden';
+    var g1 = document.createElement('i'), g2 = document.createElement('i');
+    g1.style.cssText = g2.style.cssText = 'display:block;height:1px';
+    gapBox.appendChild(g1);
+    gapBox.appendChild(g2);
+    document.body.appendChild(gapBox);
+    var gapOk = g2.getBoundingClientRect().top - g1.getBoundingClientRect().top > 5;
+    document.body.removeChild(gapBox);
+    if (!gapOk) document.documentElement.className += ' no-flexgap';
+  } catch (e) {}
+})();
+
+/** Paràmetre de l'adreça (`?consoles=1`) sense `URLSearchParams`, que tampoc no hi és al WebView antic. */
+function urlParam(name) {
+  var query = String(location.search || '').replace(/^\?/, '');
+  var parts = query ? query.split('&') : [];
+  for (var i = 0; i < parts.length; i++) {
+    var at = parts[i].indexOf('=');
+    var key = decodeURIComponent((at < 0 ? parts[i] : parts[i].slice(0, at)).replace(/\+/g, ' '));
+    if (key === name) return decodeURIComponent((at < 0 ? '' : parts[i].slice(at + 1)).replace(/\+/g, ' '));
+  }
+  return null;
+}
+
 const $ = id => document.getElementById(id);
 // Si es mostra fora de l'app (previsualització al navegador) no hi ha API: es fan servir valors d'exemple
 // Plataforma: app de PC (window.XcatStart), app d'Android (window.XcatAndroid) o previsualització al navegador
@@ -399,6 +676,11 @@ function androidApi() {
     login: async () => { window.XcatAndroid.login(); },
     consoles: async () => { try { return JSON.parse(window.XcatAndroid.consoles() || '[]'); } catch (e) { return []; } },
     launchConsole: async (id) => { window.XcatAndroid.launch(id); return { ok: true }; },
+    catalog: async () => { try { return JSON.parse(window.XcatAndroid.catalog() || '[]'); } catch (e) { return []; } },
+    launchGame: async (slug, id) => { window.XcatAndroid.launchGame(slug, id); return { ok: true }; },
+    remoteStart: async () => window.XcatAndroid.remoteStart(),
+    remoteStatus: async () => window.XcatAndroid.remoteStatus(),
+    remoteStop: async () => { window.XcatAndroid.remoteStop(); },
     getPrefs: async () => JSON.parse(window.XcatAndroid.getPrefs()),
   };
 }
@@ -414,12 +696,29 @@ const api = window.XcatStart || (window.XcatAndroid ? androidApi() : {
     { id: 'FD00AABBCCDDEEF', name: 'Xbox de l\'habitació', state: 'ConnectedStandby', type: 'XboxOneX' },
   ],
   launchConsole: async () => ({ error: 'Previsualització: només funciona dins de l\'app.' }),
+  // Previsualització al navegador: jocs d'exemple per veure la graella
+  catalog: async () => [
+    { id: '9NBLGGH4R0GS', slug: 'halo-infinite', title: 'Halo Infinite', art: '' },
+    { id: '9NBLGGH5F2LJ', slug: 'forza-horizon-5', title: 'Forza Horizon 5', art: '' },
+    { id: '9NBLGGH43GPF', slug: 'sea-of-thieves', title: 'Sea of Thieves', art: '' },
+    { id: '9NBLGGH4LWZJ', slug: 'minecraft', title: 'Minecraft', art: '' },
+  ],
+  launchGame: async () => ({ error: 'Previsualització: només funciona dins de l\'app.' }),
+  // Previsualització: comandament simulat (sense servidor) per veure el panell d'espera
+  remoteStart: async () => JSON.stringify({ ok: true, pin: '123456', port: 8790, urls: ['http://192.168.1.50:8790'] }),
+  remoteStatus: async () => JSON.stringify({ state: 'waiting', device: '', pin: '123456', port: 8790, urls: [] }),
+  remoteStop: async () => {},
   getPrefs: async () => ({}),
 });
 // «Pantalla clàssica» és una pantalla de l'app d'Android: a l'escriptori no hi ha res a obrir, i el botó no ha de
 // sortir mai (abans sortia al cap de 12 s d'inactivitat i en prémer-lo petava: api.classic no existeix).
 const classicBtn = $('classic');
 if (!api.classic && classicBtn) classicBtn.remove();
+// La graella de jocs només existeix si l'app porta el catàleg (Android). A l'escriptori, de moment, el Núvol obre la web.
+const hasCatalog = typeof api.catalog === 'function' && typeof api.launchGame === 'function';
+// El comandament del mòbil també és només de l'app d'Android (fa servir el servidor local de la tele).
+const hasRemote = typeof api.remoteStart === 'function' && typeof api.remoteStatus === 'function';
+if (!hasRemote && $('gremote')) $('gremote').remove();
 
 let selected = null;
 
@@ -505,6 +804,8 @@ const panelOpen = () => $('panel').classList.contains('open');
 const consolesOpen = () => $('cpanel').classList.contains('open');
 // Botó «enrere» d'Android: tanca el panell obert (retorna true); si no, l'app surt
 window.__xcatBack = () => {
+  if (remoteOpen()) { closeRemote(); return true; }
+  if (gamesOpen()) { closeGames(); return true; }
   if (consolesOpen()) { closeConsoles(); return true; }
   if (panelOpen()) { closePanel(); return true; }
   return false;
@@ -633,13 +934,240 @@ $('cclose').onclick = closeConsoles;
 $('cpanel').addEventListener('mousedown', e => { if (e.target === $('cpanel')) closeConsoles(); });
 $('cweb').onclick = () => { setCMsg('Obrint la web d\'Xbox…', true); api.play('consoles', $('skip').checked); };
 
+/* ================= Jocs del Núvol ================= */
+// Graella amb els jocs que ha desat la sonda del catàleg (assets/catalog-probe.js). En triar-ne un s'entra
+// directament a /play/launch/<slug>/<productId>: la portada de la web no es veu mai.
+function setGMsg(t, ok) { const m = $('gmsg'); m.textContent = t || ''; m.className = ok ? 'ok' : ''; }
+const gamesOpen = () => $('gpanel').classList.contains('open');
+
+/** Caràtula o, si no n'hi ha (o si falla), la inicial del títol. */
+function artFallback(title) {
+  const d = document.createElement('div');
+  d.className = 'noart';
+  d.textContent = String(title || '?').trim().charAt(0).toUpperCase();
+  return d;
+}
+function artNode(game) {
+  // Caixa 3:4 amb padding-bottom (la que entén qualsevol WebView): dins hi va la caràtula o la inicial.
+  const box = document.createElement('span');
+  box.className = 'artbox';
+  if (!game.art) { box.appendChild(artFallback(game.title)); return box; }
+  const img = new Image();
+  img.className = 'art';
+  img.alt = '';
+  img.loading = 'lazy';
+  img.onerror = () => { if (img.parentNode) img.parentNode.replaceChild(artFallback(game.title), img); };
+  img.src = game.art;
+  box.appendChild(img);
+  return box;
+}
+
+function renderGames(list) {
+  const box = $('tiles');
+  box.textContent = '';
+  if (!list || !list.length) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = 'Encara no hi ha cap joc desat. Obre el Núvol des de l\'app un cop i la llista apareixerà aquí.';
+    box.appendChild(d);
+    return;
+  }
+  for (const g of list) {
+    const b = document.createElement('button');
+    b.className = 'tile';
+    b.title = g.title;
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = g.title;
+    b.append(artNode(g), nm);
+    b.onclick = async () => {
+      b.disabled = true;
+      setGMsg('Obrint ' + g.title + '…', true);
+      let r = null;
+      try { r = await api.launchGame(g.slug, g.id); } catch (_) {}
+      b.disabled = false;
+      if (r && r.error) setGMsg(r.error);
+    };
+    box.appendChild(b);
+  }
+}
+
+function openGames(list) {
+  const p = $('gpanel');
+  p.classList.add('open');
+  p.setAttribute('aria-hidden', 'false');
+  setGMsg('');
+  remoteGames = list || [];
+  renderGames(list);
+  // El focus va dins del panell: si no, Intro activaria la targeta del darrere
+  ($('tiles').querySelector('button') || $('gclose')).focus();
+}
+
+function closeGames() {
+  $('gpanel').classList.remove('open');
+  $('gpanel').setAttribute('aria-hidden', 'true');
+  $('cloud').focus();
+}
+
+$('gclose').onclick = closeGames;
+$('gpanel').addEventListener('mousedown', e => { if (e.target === $('gpanel')) closeGames(); });
+$('gweb').onclick = () => { setGMsg('Obrint la web d\'Xbox…', true); api.play('cloud', $('skip').checked); };
+
+/* ================= Comandament del mòbil ================= */
+// La tele escolta a la xarxa local (RemotePickServer) i serveix la pàgina del mòbil (assets/remote.html). El mòbil
+// tria el joc; aquí es rep la tria, es mostra la caràtula i s'obre la partida amb l'animació de càrrega d'Xbox.
+let remoteGames = [];
+let remotePoll = 0;
+let remoteLaunching = false;
+const remoteOpen = () => $('rpanel').classList.contains('open');
+
+function setRMsg(t, ok) { const m = $('rmsg'); m.textContent = t || ''; m.className = ok ? 'ok' : ''; }
+
+function rStatus(text, live) {
+  $('rstatusText').textContent = text;
+  $('rstatus').className = 'rstatus' + (live ? ' live' : '');
+}
+
+async function openRemote() {
+  remoteLaunching = false;
+  $('rwait').hidden = false;
+  $('rlaunch').hidden = true;
+  $('rart').removeAttribute('src');
+  $('rart').hidden = true;
+  setRMsg('');
+  $('raddr').textContent = 'Connectant…';
+  $('rpin').textContent = '······';
+  rStatus('Preparant el comandament…', false);
+  $('rpanel').classList.add('open');
+  $('rpanel').setAttribute('aria-hidden', 'false');
+
+  let info = null;
+  try { info = JSON.parse(await api.remoteStart()); } catch (_) {}
+  $('rclose').focus();
+
+  if (!info || !info.ok) {
+    $('raddr').textContent = '—';
+    rStatus('No s\'ha pogut obrir el comandament.', false);
+    setRMsg('Comprova que la tele i el mòbil són a la mateixa Wi-Fi.');
+    return;
+  }
+
+  const url = (info.urls && info.urls.length) ? info.urls[0] : '';
+  $('rpin').textContent = info.pin;
+  $('raddr').textContent = url || ('http://IP-DE-LA-TELE:' + info.port);
+  drawQr(url ? url + '/?pin=' + encodeURIComponent(info.pin) : '');
+  rStatus('Esperant el mòbil…', false);
+  pollRemote();
+}
+
+/** Dibuixa el QR del comandament (URL + PIN). Sense la llibreria o sense adreça, s'amaga i queda el text. */
+function drawQr(text) {
+  const box = $('rqrbox');
+  const canvas = $('rqr');
+  box.hidden = true;
+  if (!text || typeof qrcode !== 'function') return;
+
+  let qr = null;
+  try {
+    qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+  } catch (_) { return; }
+
+  const modules = qr.getModuleCount();
+  const scale = 6, margin = 2;
+  const size = (modules + margin * 2) * scale;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  canvas.width = size * dpr;
+  canvas.height = size * dpr;
+  canvas.style.width = canvas.style.height = size + 'px';
+
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#000';
+  for (let r = 0; r < modules; r++) {
+    for (let c = 0; c < modules; c++) {
+      if (qr.isDark(r, c)) ctx.fillRect((c + margin) * scale, (r + margin) * scale, scale, scale);
+    }
+  }
+  box.hidden = false;
+}
+
+async function pollRemote() {
+  clearTimeout(remotePoll);
+  if (!remoteOpen()) return;
+
+  let st = null;
+  try { st = JSON.parse(await api.remoteStatus()); } catch (_) {}
+  if (!remoteOpen()) return;
+
+  if (st && st.state === 'picked' && st.game) { showRemotePick(st.game); return; }
+  if (st && st.state === 'paired') {
+    rStatus('Mòbil connectat' + (st.device ? ' (' + st.device + ')' : '') + ' — tria un joc', true);
+  } else {
+    rStatus('Esperant el mòbil…', false);
+  }
+  remotePoll = setTimeout(pollRemote, 1200);
+}
+
+/** La tele rep la tria: caràtula + títol, i al cap d'un moment la partida (i la càrrega de la web). */
+function showRemotePick(game) {
+  if (remoteLaunching) return;
+  remoteLaunching = true;
+  clearTimeout(remotePoll);
+
+  const known = remoteGames.filter(g => g.id === game.id)[0] || {};
+  const title = known.title || 'el joc';
+  $('rwait').hidden = true;
+  $('rlaunch').hidden = false;
+  $('rgametitle').textContent = title;
+
+  if (known.art) {
+    $('rart').src = known.art;
+    $('rart').hidden = false;
+    $('rnoart').hidden = true;
+  } else {
+    $('rart').hidden = true;
+    $('rnoart').hidden = false;
+    $('rnoart').textContent = title.trim().charAt(0).toUpperCase();
+  }
+
+  setTimeout(async () => {
+    try { await api.launchGame(game.slug, game.id); } catch (_) {}
+  }, 1600);
+}
+
+function closeRemote() {
+  clearTimeout(remotePoll);
+  remotePoll = 0;
+  try { if (api.remoteStop) api.remoteStop(); } catch (_) {}
+  $('rpanel').classList.remove('open');
+  $('rpanel').setAttribute('aria-hidden', 'true');
+  if ($('gremote')) $('gremote').focus();
+}
+
+$('rclose').onclick = closeRemote;
+$('rpanel').addEventListener('mousedown', e => { if (e.target === $('rpanel')) closeRemote(); });
+if (hasRemote && $('gremote')) $('gremote').onclick = openRemote;
+
 $('rescan').onclick = scan;
 $('close').onclick = closePanel;
 $('panel').addEventListener('mousedown', e => { if (e.target === $('panel')) closePanel(); });
 $('addr').addEventListener('input', () => { selected = null; document.querySelectorAll('.host').forEach(x => x.classList.remove('sel')); });
 
 /* ================= Les tres opcions ================= */
-$('cloud').onclick = () => api.play('cloud', $('skip').checked);
+$('cloud').onclick = async () => {
+  // Amb el catàleg desat, el Núvol passa per la graella (amaga la portada de la web); si no, com sempre.
+  if (hasCatalog) {
+    let list = [];
+    try { list = await api.catalog(); } catch (_) {}
+    if (list.length) { openGames(list); return; }
+  }
+  api.play('cloud', $('skip').checked);
+};
 $('consoles').onclick = openConsoles;
 $('remote').onclick = openPanel;
 if (classicBtn) classicBtn.onclick = () => api.classic();
@@ -668,8 +1196,8 @@ $('join').onclick = async () => {
 /* ================= Teclat, comandament de la tele i mando ================= */
 /** Botons i camps que es veuen i poden rebre el focus. Amb un panell obert, només els del panell. */
 function focusables() {
-  const scope = consolesOpen() ? $('cpanel') : panelOpen() ? $('panel') : document.body;
-  return [...scope.querySelectorAll('button, input, [tabindex]')].filter(el => {
+  const scope = remoteOpen() ? $('rpanel') : consolesOpen() ? $('cpanel') : gamesOpen() ? $('gpanel') : panelOpen() ? $('panel') : document.body;
+  return Array.prototype.slice.call(scope.querySelectorAll('button, input, [tabindex]')).filter(el => {
     if (el.disabled || el.tabIndex < 0 || !el.getClientRects().length) return false;
     const s = getComputedStyle(el);
     return s.visibility !== 'hidden' && s.display !== 'none';
@@ -717,6 +1245,8 @@ function moveFocus(dir) {
 
 addEventListener('keydown', e => {
   if (e.key === 'Escape') {
+    if (remoteOpen()) { closeRemote(); return; }
+    if (gamesOpen()) { closeGames(); return; }
     if (consolesOpen()) { closeConsoles(); return; }
     if (panelOpen()) { closePanel(); return; }
     return;
@@ -758,7 +1288,9 @@ addEventListener('keydown', e => {
     }
     prev.a = a;
     if (b && !prev.b) {
-      if (consolesOpen()) closeConsoles();
+      if (remoteOpen()) closeRemote();
+      else if (gamesOpen()) closeGames();
+      else if (consolesOpen()) closeConsoles();
       else if (panelOpen()) closePanel();
       touched = true;
     }
@@ -794,11 +1326,18 @@ idleReset();
   // La pantalla es pot obrir amb el panell «Les meves consoles» ja obert: des del menú de l'app de PC
   // (ancoratge #consoles) i, a Android, en tornar d'iniciar sessió (`?consoles=1`, que hi posa StartWebActivity).
   // La llista es llegeix en obrir el panell, així que hi surt la de la sessió nova.
-  if (location.hash === '#consoles' || new URLSearchParams(location.search).get('consoles') === '1') {
+  if (location.hash === '#consoles' || urlParam('consoles') === '1') {
     openConsoles();
   } else {
     $('cloud').focus();
   }
+})();
+// El codi ha arribat al final: la pantalla respon. Si l'avís d'error havia sortit per un error recuperable,
+// s'amaga.
+window.__xcatBooted = true;
+(function hideBootAlert() {
+  var box = document.getElementById('booterr');
+  if (box) box.className = 'booterr';
 })();
 </script>
 </body>
