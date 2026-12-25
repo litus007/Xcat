@@ -132,8 +132,10 @@ class StartWebActivity : AppCompatActivity() {
         })
 
         // `consoles`: la pantalla s'obre amb el panell «Les meves consoles» ja obert (en tornar d'iniciar sessió)
+        // `games`: s'obre amb la graella de jocs del Núvol (en tornar d'actualitzar el catàleg)
         val consoles = if (intent?.getBooleanExtra("consoles", false) == true) "&consoles=1" else ""
-        wv.loadUrl("https://appassets.androidplatform.net/assets/start.html?platform=android$consoles")
+        val games = if (intent?.getBooleanExtra("games", false) == true) "&games=1" else ""
+        wv.loadUrl("https://appassets.androidplatform.net/assets/start.html?platform=android$consoles$games")
     }
 
     /** Funcions que la pàgina pot cridar (s'executen en un fil de fons: tot el que toca la interfície va a l'UI). */
@@ -170,6 +172,44 @@ class StartWebActivity : AppCompatActivity() {
                 )
                 finishAffinity()
             }
+        }
+
+        /** Torna a llegir el catàleg de jocs amb la capa pròpia i torna a la graella. */
+        @JavascriptInterface
+        fun refreshCatalog() {
+            runOnUiThread {
+                startActivity(
+                    Intent(this@StartWebActivity, MainActivity::class.java).putExtra("mode", "catalog")
+                )
+                finishAffinity()
+            }
+        }
+
+        /** Tria la web: «new» (play.xbox.com) o «classic» (xbox.com/play). */
+        @JavascriptInterface
+        fun setWebMode(mode: String?) {
+            getSharedPreferences("xcat", Context.MODE_PRIVATE).edit()
+                .putString("webmode", if (mode == "new") "new" else "classic")
+                .apply()
+        }
+
+        /** Text per al botó «Copiar diagnòstic» (cap dada personal: noms i estats, no testimonis). */
+        @JavascriptInterface
+        fun diagnostic(): String {
+            val prefs = getSharedPreferences("xcat", Context.MODE_PRIVATE)
+            val version = try {
+                packageManager.getPackageInfo(packageName, 0).versionName
+            } catch (e: Exception) { null } ?: "?"
+            val consoles = try { JSONArray(prefs.getString("consoles", "[]") ?: "[]").length() } catch (e: Exception) { 0 }
+            val catalog = try { JSONArray(prefs.getString("catalog", "[]") ?: "[]").length() } catch (e: Exception) { 0 }
+            val catalogAt = prefs.getLong("catalogAt", 0L)
+            return JSONObject()
+                .put("app", "Android")
+                .put("versio", version)
+                .put("web", if (prefs.getString("webmode", "classic") == "new") "nova (play.xbox.com)" else "clàssica (xbox.com/play)")
+                .put("consoles_desades", consoles)
+                .put("cataleg", catalog.toString() + " jocs" + (if (catalogAt > 0L) " (desat " + java.util.Date(catalogAt).toString() + ")" else ""))
+                .toString(2)
         }
 
         /** Consoles desades (JSON: id, name, state, type) per mostrar-les al panell «Les meves consoles». */
@@ -293,6 +333,8 @@ class StartWebActivity : AppCompatActivity() {
             return JSONObject()
                 .put("deviceName", prefs.getString("devicename", null) ?: Build.MODEL ?: "Android")
                 .put("padOnly", prefs.getBoolean("padonly", false))
+                .put("webMode", prefs.getString("webmode", "classic") ?: "classic")
+                .put("catalogAt", prefs.getLong("catalogAt", 0L))
                 .toString()
         }
     }

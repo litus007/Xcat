@@ -169,4 +169,11 @@
     }, wait);
   }
   schedule();
+
+  // Proves automàtiques (desktop/test/probes.test.mjs): funcions pures, sense efectes
+  try {
+    if (typeof window !== 'undefined' && typeof window.__xcatProbeExports === 'function') {
+      window.__xcatProbeExports({ cleanState: cleanState, report: report, gssvToken: gssvToken });
+    }
+  } catch (e) {}
 })();

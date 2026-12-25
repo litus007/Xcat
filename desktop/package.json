@@ -1,6 +1,6 @@
 {
   "name": "xcloud-catala-desktop",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "description": "xCloud Català: navegador amb relé local integrat",
   "main": "main.mjs",
   "type": "module",
@@ -19,6 +19,7 @@
     },
     "files": [
       "main.mjs",
+      "cover-logic.mjs",
       "preload.cjs",
       "start.html",
       "qr.js",

@@ -152,10 +152,11 @@
   /* A Android no hi ha menú per recuperar aquesta pantalla: no s'amaga mai */
   body.android .skip { display: none; }
   .link {
-    display: inline-flex; align-items: center; gap: 8px;
-    border: 1px solid #4b4b4b; background: transparent; color: var(--muted); font: inherit; font-size: 12px;
-    padding: 7px 14px; cursor: pointer; transition: color .15s ease, border-color .15s ease, opacity .3s ease;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px;
+    border: 1px solid #4b4b4b; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
+    padding: 10px 14px; cursor: pointer; transition: color .15s ease, border-color .15s ease, opacity .3s ease;
   }
+  #diagmsg { color: var(--lime); }
   .link svg { width: 15px; height: 15px; flex: none; }
   .link:hover, .link:focus-visible { color: #fff; border-color: #fff; outline: none; }
   .link:focus-visible { box-shadow: 0 0 0 3px var(--lime); }
@@ -230,18 +231,21 @@
   .card header .hico svg { width: 38px; height: 38px; }
   .card h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
   .card header p { margin: 2px 0 0; color: #616161; font-size: 14px; }
-  .icon-btn { margin-left: auto; width: 42px; height: 42px; border: 0; background: #000; color: #fff; font-size: 20px; cursor: pointer; flex: none; }
+  .icon-btn { margin-left: auto; width: 44px; height: 44px; border: 0; background: #000; color: #fff; font-size: 20px; cursor: pointer; flex: none; }
   .icon-btn:hover { background: #262626; }
+  .icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--lime); }
 
   .sect { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 10px; font-weight: 600; letter-spacing: .3px; }
-  .chip { border: 1px solid #000; background: #fff; color: #000; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .chip { border: 1px solid #000; background: #fff; color: #000; padding: 10px 14px; min-height: 44px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
   .chip:hover { background: #f2f2f2; text-decoration: underline; }
+  .chip:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--lime); }
   .chip:disabled { opacity: .5; cursor: default; text-decoration: none; }
 
   .hosts { display: grid; gap: 10px; grid-gap: 10px; }
   .host { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 12px 14px; cursor: pointer;
     border: 2px solid transparent; background: #f2f2f2; color: #000; font: inherit; }
   .host:hover { box-shadow: inset 4px 0 0 var(--green); }
+  .host:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--green); }
   .host.sel { border-color: var(--green); background: #fff; }
   .host .av { width: 46px; height: 46px; flex: none; display: grid; align-items: center; justify-items: center; place-items: center; font-weight: 800; font-size: 19px; color: #fff; background: var(--green); }
   .host .info { flex: 1; min-width: 0; }
@@ -283,9 +287,10 @@
   .toggle { display: flex; align-items: center; gap: 14px; margin: 14px 4px; cursor: pointer; user-select: none; }
   .toggle small { display: block; color: #616161; font-size: 12.5px; }
 
-  .go { width: 100%; margin-top: 8px; border: 0; padding: 15px 22px; font: inherit; font-size: 17px; font-weight: 900; text-transform: uppercase;
+  .go { width: 100%; margin-top: 8px; border: 0; padding: 15px 22px; min-height: 50px; font: inherit; font-size: 17px; font-weight: 900; text-transform: uppercase;
     letter-spacing: .02em; color: #000; background: var(--lime); cursor: pointer; }
   .go:hover { text-decoration: underline; }
+  .go:focus-visible { outline: none; box-shadow: 0 0 0 3px #000, 0 0 0 6px var(--lime); }
   .go:disabled { background: #c9e68a; cursor: default; text-decoration: none; }
 
   /* Accions del panell de consoles: dos botons amb icona (web d'Xbox i login des del mòbil) */
@@ -296,7 +301,7 @@
   .action {
     display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
     border: 2px solid #000; background: #fff; color: #000; padding: 13px 16px;
-    font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; text-align: left;
+    font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; text-align: left; min-height: 48px;
   }
   .action svg { width: 21px; height: 21px; flex: none; }
   .action:hover { background: #f2f2f2; }
@@ -326,7 +331,7 @@
   .tile .art { object-fit: cover; background: #262626; }
   .tile .noart { display: grid; align-items: center; justify-items: center; place-items: center; background: #0b2f0b; color: var(--lime); font-size: 30px; font-weight: 800; }
   .tile .nm {
-    display: block; padding: 7px 9px; font-size: 12.5px; font-weight: 600; line-height: 1.25;
+    display: block; padding: 8px 10px; font-size: 13px; font-weight: 600; line-height: 1.25;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .tile:hover { border-color: var(--lime); }
@@ -353,7 +358,8 @@
   .rpair-txt { flex: 1 1 260px; min-width: 0; }
 
   @media (prefers-reduced-motion: reduce) {
-    .pick, .dot.live, .rstatus.live i { animation: none; }
+    .pick, .dot.live, .rstatus.live i, .radar i { animation: none; }
+    .panel.open, .card { animation: none; }
   }
 </style>
 </head>
@@ -437,6 +443,9 @@
       </svg>
       Pantalla clàssica
     </button>
+    <button class="link" id="webmode" title="Tria la web clàssica (xbox.com/play) o la web nova (play.xbox.com)">Web: Clàssica</button>
+    <button class="link" id="diag" title="Copia les dades de diagnòstic per enviar-les si alguna cosa falla">Copiar diagnòstic</button>
+    <span id="diagmsg" role="status" aria-live="polite"></span>
   </div>
 </main>
 
@@ -541,9 +550,10 @@
       <button class="icon-btn" id="gclose" aria-label="Tanca">✕</button>
     </header>
 
+    <div class="sect"><span id="gwhen">Jocs desats</span><button class="chip" id="grefresh">↻ Actualitza el catàleg</button></div>
     <div class="tiles" id="tiles"></div>
 
-    <p class="hint">La llista es desa quan obres el Núvol des de l'app. Si un joc no hi surt, obre la web d'Xbox i torna aquí.</p>
+    <p class="hint">La llista es desa quan obres el Núvol des de l'app i es renova sola cada dia. Si un joc no hi surt, prem «Actualitza el catàleg» o obre la web d'Xbox i torna aquí.</p>
 
     <div class="actions">
       <button class="action" id="gremote">
@@ -695,6 +705,13 @@ function androidApi() {
       try { window.XcatAndroid.refreshConsoles(); return { ok: true }; } catch (_) { return { error: 'No es pot actualitzar l\'estat des d\'aquí.' }; }
     },
     catalog: async () => { try { return JSON.parse(window.XcatAndroid.catalog() || '[]'); } catch (e) { return []; } },
+    refreshCatalog: async () => {
+      try { window.XcatAndroid.refreshCatalog(); return { ok: true }; } catch (_) { return { error: 'No es pot actualitzar el catàleg des d\'aquí.' }; }
+    },
+    setWebMode: async (mode) => {
+      try { window.XcatAndroid.setWebMode(mode); return { ok: true }; } catch (_) { return { error: 'No s\'ha pogut canviar la web.' }; }
+    },
+    diagnostic: async () => { try { return window.XcatAndroid.diagnostic(); } catch (_) { return ''; } },
     launchGame: async (slug, id) => {
       let ok = true;
       try { ok = window.XcatAndroid.launchGame(slug, id) !== false; } catch (_) { ok = false; }
@@ -734,16 +751,27 @@ const api = window.XcatStart || (window.XcatAndroid ? androidApi() : {
   remoteStatus: async () => JSON.stringify({ state: 'waiting', device: '', pin: '123456', port: 8790, urls: [] }),
   remoteStop: async () => {},
   getPrefs: async () => ({}),
+  diagnostic: async () => 'Vista prèvia al navegador: sense dades de diagnòstic.',
 });
 // «Pantalla clàssica» és una pantalla de l'app d'Android: a l'escriptori no hi ha res a obrir, i el botó no ha de
 // sortir mai (abans sortia al cap de 12 s d'inactivitat i en prémer-lo petava: api.classic no existeix).
 const classicBtn = $('classic');
 if (!api.classic && classicBtn) classicBtn.remove();
-// La graella de jocs només existeix si l'app porta el catàleg (Android). A l'escriptori, de moment, el Núvol obre la web.
+// La graella de jocs existeix si l'app porta el catàleg (Android i PC).
 const hasCatalog = typeof api.catalog === 'function' && typeof api.launchGame === 'function';
 // El comandament del mòbil també és només de l'app d'Android (fa servir el servidor local de la tele).
 const hasRemote = typeof api.remoteStart === 'function' && typeof api.remoteStatus === 'function';
 if (!hasRemote && $('gremote')) $('gremote').remove();
+// Selector de web (clàssica/nova) i botó d'actualitzar el catàleg: només si l'app els pot fer
+if (typeof api.setWebMode !== 'function' && $('webmode')) $('webmode').remove();
+const hasRefreshCatalog = typeof api.refreshCatalog === 'function' || typeof api.prepareCatalog === 'function';
+if (!hasRefreshCatalog && $('grefresh')) $('grefresh').remove();
+const CATALOG_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Preferències de l'app (o res, si no n'hi ha). */
+async function prefsNow() {
+  try { return (await api.getPrefs()) || {}; } catch (_) { return {}; }
+}
 
 let selected = null;
 
@@ -1055,6 +1083,20 @@ function renderGames(list) {
   }
 }
 
+/** «Catàleg desat el 25/12/2026» a partir de l'hora de l'última lectura (sense inventar dates). */
+function catalogWhen(at) {
+  const t = Number(at) || 0;
+  if (!t) return 'Jocs desats';
+  const d = new Date(t);
+  const date = d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
+  return 'Catàleg desat el ' + date + (Date.now() - t > CATALOG_MAX_AGE_MS ? ' (vell)' : '');
+}
+async function updateCatalogWhen() {
+  const w = $('gwhen');
+  if (!w) return;
+  w.textContent = catalogWhen((await prefsNow()).catalogAt);
+}
+
 function openGames(list) {
   const p = $('gpanel');
   p.classList.add('open');
@@ -1062,8 +1104,21 @@ function openGames(list) {
   setGMsg('');
   remoteGames = list || [];
   renderGames(list);
+  updateCatalogWhen();
   // El focus va dins del panell: si no, Intro activaria la targeta del darrere
   ($('tiles').querySelector('button') || $('gclose')).focus();
+}
+
+/** Obre la graella llegint el catàleg desat (en tornar de preparar-lo al PC, o amb l'ancoratge #games). */
+async function openGamesFromStore() {
+  const p = $('gpanel');
+  p.classList.add('open');
+  p.setAttribute('aria-hidden', 'false');
+  setGMsg('');
+  $('tiles').innerHTML = '<div class="scan"><div class="radar"><i></i><i></i></div><div>Llegint els jocs desats…</div></div>';
+  let list = [];
+  try { list = await api.catalog(); } catch (_) {}
+  if (gamesOpen()) openGames(list);
 }
 
 function closeGames() {
@@ -1075,6 +1130,17 @@ function closeGames() {
 $('gclose').onclick = closeGames;
 $('gpanel').addEventListener('mousedown', e => { if (e.target === $('gpanel')) closeGames(); });
 $('gweb').onclick = () => { setGMsg('Obrint la web d\'Xbox…', true); api.play('cloud', $('skip').checked); };
+if ($('grefresh')) $('grefresh').onclick = async () => {
+  const btn = $('grefresh');
+  btn.disabled = true;
+  setGMsg('Actualitzant el catàleg de jocs…', true);
+  let r = null;
+  try {
+    r = typeof api.refreshCatalog === 'function' ? await api.refreshCatalog() : await api.prepareCatalog(true);
+  } catch (_) {}
+  if (gamesOpen()) btn.disabled = false;
+  if (r && r.error) setGMsg(r.error);
+};
 
 /* ================= Comandament del mòbil ================= */
 // La tele escolta a la xarxa local (RemotePickServer) i serveix la pàgina del mòbil (assets/remote.html). El mòbil
@@ -1221,13 +1287,76 @@ $('close').onclick = closePanel;
 $('panel').addEventListener('mousedown', e => { if (e.target === $('panel')) closePanel(); });
 $('addr').addEventListener('input', () => { selected = null; document.querySelectorAll('.host').forEach(x => x.classList.remove('sel')); });
 
+/* ================= Web clàssica/nova i diagnòstic ================= */
+function setDiagMsg(t) { const m = $('diagmsg'); if (m) m.textContent = t || ''; }
+function setWebModeLabel(mode) {
+  const b = $('webmode');
+  if (b) b.textContent = 'Web: ' + (mode === 'new' ? 'Nova' : 'Clàssica');
+}
+if ($('webmode')) {
+  $('webmode').onclick = async () => {
+    const cur = $('webmode').getAttribute('data-mode') === 'new' ? 'new' : 'classic';
+    const next = cur === 'new' ? 'classic' : 'new';
+    let r = null;
+    try { r = await api.setWebMode(next); } catch (_) {}
+    if (r && r.error) { setDiagMsg(r.error); return; }
+    $('webmode').setAttribute('data-mode', next);
+    setWebModeLabel(next);
+    setDiagMsg(next === 'new' ? 'S\'obrirà la web nova (play.xbox.com).' : 'S\'obrirà la web clàssica (xbox.com).');
+  };
+}
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch (_) {}
+  // WebView antic: selecció temporal i execCommand
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return !!ok;
+  } catch (_) { return false; }
+}
+if ($('diag')) {
+  $('diag').onclick = async () => {
+    let text = '';
+    try { text = await api.diagnostic(); } catch (_) {}
+    if (!text) { setDiagMsg('No s\'ha pogut preparar el diagnòstic.'); return; }
+    const copied = await copyText(text);
+    setDiagMsg(copied ? 'Diagnòstic copiat al porta-retalls.' : 'No s\'ha pogut copiar. El pots veure a la consola (F12).');
+    if (!copied) { try { console.log('[xcat] diagnòstic:\n' + text); } catch (_) {} }
+  };
+}
+
 /* ================= Les tres opcions ================= */
 $('cloud').onclick = async () => {
-  // Amb el catàleg desat, el Núvol passa per la graella (amaga la portada de la web); si no, com sempre.
+  // Amb el catàleg desat, el Núvol passa per la graella (amaga la portada de la web).
   if (hasCatalog) {
     let list = [];
     try { list = await api.catalog(); } catch (_) {}
-    if (list.length) { openGames(list); return; }
+    if (list.length) {
+      const prefs = await prefsNow();
+      // Catàleg vell (més d'un dia): es torna a llegir amb la capa pròpia i es torna a la graella
+      if (prefs.catalogAt && Date.now() - Number(prefs.catalogAt) > CATALOG_MAX_AGE_MS) {
+        const refresh = typeof api.prepareCatalog === 'function' ? api.prepareCatalog : api.refreshCatalog;
+        if (typeof refresh === 'function') {
+          let r = null;
+          try { r = await refresh(); } catch (_) {}
+          if (r && r.error) setGMsg(r.error);
+          return;
+        }
+      }
+      openGames(list); return;
+    }
+    // Sense catàleg desat: si l'app el pot preparar (PC), es prepara amb la capa pròpia i torna a la graella.
+    if (typeof api.prepareCatalog === 'function') {
+      let r = null;
+      try { r = await api.prepareCatalog(); } catch (_) {}
+      if (r && r.error) setMsg(r.error);
+      return;
+    }
   }
   api.play('cloud', $('skip').checked);
 };
@@ -1385,12 +1514,19 @@ idleReset();
     const prefs = await api.getPrefs();
     $('name').value = prefs.deviceName || '';
     $('padonly').checked = !!prefs.padOnly;
+    if ($('webmode')) {
+      const m = prefs.webMode === 'new' ? 'new' : 'classic';
+      $('webmode').setAttribute('data-mode', m);
+      setWebModeLabel(m);
+    }
   } catch (_) {}
   // La pantalla es pot obrir amb el panell «Les meves consoles» ja obert: des del menú de l'app de PC
   // (ancoratge #consoles) i, a Android, en tornar d'iniciar sessió (`?consoles=1`, que hi posa StartWebActivity).
   // La llista es llegeix en obrir el panell, així que hi surt la de la sessió nova.
   if (location.hash === '#consoles' || urlParam('consoles') === '1') {
     openConsoles();
+  } else if ((location.hash === '#games' || urlParam('games') === '1') && hasCatalog) {
+    openGamesFromStore();
   } else {
     $('cloud').focus();
   }

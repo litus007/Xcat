@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('XcatDesktop', {
   },
 });
 
+// Pantalla d'error pròpia (data URL): els botons «Torna-ho a provar» i «Torna a l'inici»
+contextBridge.exposeInMainWorld('XcatCover', {
+  retry: () => ipcRenderer.send('cover:action', 'retry'),
+  home: () => ipcRenderer.send('cover:action', 'home'),
+});
+
 // Pantalla d'inici (start.html, local): només ella pot cercar partides i obrir el visor
 if (location.protocol === 'file:' && /\/start\.html$/.test(location.pathname)) {
   contextBridge.exposeInMainWorld('XcatStart', {
@@ -33,9 +39,12 @@ if (location.protocol === 'file:' && /\/start\.html$/.test(location.pathname)) {
     launchConsole: (id) => ipcRenderer.invoke('consoles:launch', id),
     refreshConsoles: () => ipcRenderer.invoke('consoles:refresh'),
     catalog: () => ipcRenderer.invoke('catalog:list'),
+    prepareCatalog: (force) => ipcRenderer.invoke('catalog:prepare', !!force),
     launchGame: (slug, id) => ipcRenderer.invoke('catalog:launch', slug, id),
     login: () => ipcRenderer.invoke('xcat:login'),
     getPrefs: () => ipcRenderer.invoke('prefs:get'),
+    setWebMode: (mode) => ipcRenderer.invoke('prefs:set', { webMode: mode === 'new' ? 'new' : 'classic' }),
+    diagnostic: () => ipcRenderer.invoke('xcat:diagnostic'),
   });
 }
 
@@ -50,7 +59,8 @@ function inject() {
   }
 }
 
-if (location.protocol !== 'file:' && (/(^|\.)xbox\.com$/.test(location.hostname) || process.env.XCAT_START_URL)) {
+// Només a pàgines web d'Xbox (http/https, port estàndard): mai a file:, data: ni al servidor de les proves.
+if (/^https?:$/.test(location.protocol) && !location.port && (/(^|\.)xbox\.com$/.test(location.hostname) || process.env.XCAT_START_URL)) {
   // Quan el preload s'executa encara no existeix <html>, i l'script necessita document.documentElement (com amb
   // Tampermonkey a document-start). L'observador salta just quan es crea, abans que s'executi cap script de la pàgina.
   if (document.documentElement) {

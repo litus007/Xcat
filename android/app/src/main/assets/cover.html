@@ -5,12 +5,12 @@
 <title>xCloud Català</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
-  :root { color-scheme: dark; --lime: #9bf00b; --green: #107c10; --text: #fff; --muted: #9aa89a; }
+  :root { color-scheme: dark; --lime: #9bf00b; --green: #107c10; --text: #fff; --muted: #b7c3b7; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; }
   body {
     margin: 0; color: var(--text);
-    font: 15px/1.45 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+    font: 16px/1.5 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     display: flex; align-items: center; justify-content: center;
     background: radial-gradient(ellipse at 50% 35%, #0d3b1b 0%, #061a0d 48%, #000 100%);
@@ -37,13 +37,13 @@
     place-items: center; font-size: 24px; color: #fff;
   }
   @keyframes ping { 0% { transform: scale(.55); opacity: .9; } 100% { transform: scale(1.25); opacity: 0; } }
-  h1 { margin: 0 0 8px; font-size: 23px; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; }
-  p { margin: 0 auto 20px; max-width: 440px; color: var(--muted); font-size: 15px; }
-  .btns { display: flex; flex-direction: column; gap: 10px; }
+  h1 { margin: 0 0 8px; font-size: clamp(20px, 3.4vw, 25px); font-weight: 700; line-height: 1.2; letter-spacing: -.01em; }
+  p { margin: 0 auto 22px; max-width: 440px; color: var(--muted); font-size: 16px; }
+  .btns { display: flex; flex-direction: column; gap: 12px; }
   button {
-    width: 100%; padding: 14px 20px; border: 0; border-radius: 0; cursor: pointer;
-    font: 800 15px/1 'Segoe UI', system-ui, Roboto, Arial, sans-serif;
-    text-transform: uppercase; letter-spacing: .03em;
+    width: 100%; min-height: 52px; padding: 14px 20px; border: 0; border-radius: 0; cursor: pointer;
+    font: 800 16px/1.1 'Segoe UI', system-ui, Roboto, Arial, sans-serif;
+    text-transform: uppercase; letter-spacing: .02em;
   }
   #retry { background: var(--lime); color: #000; }
   #retry:active { background: #b6ff2b; }
@@ -61,6 +61,7 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   @media (min-width: 560px) { .btns { flex-direction: row; } }
+  @media (max-width: 420px) { body { padding: 16px; } .card { padding: 24px 16px 20px; } }
   @media (prefers-reduced-motion: reduce) { .ring { animation: none; opacity: .4; } }
 </style>
 </head>

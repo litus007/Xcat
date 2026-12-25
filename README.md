@@ -21,6 +21,8 @@ Millora l'experiència d'**Xbox Cloud Gaming (xCloud)** a [xbox.com/play](https:
   - **Mode de baixa latència**: buffer de vídeo mínim.
   - **Perfil de xarxa per joc**: a la configuració, durant una partida, pots assignar un perfil (Wi-Fi, mòbil, cap) només a aquell joc.
   - La pantalla no s'apaga durant la partida.
+- **Web clàssica o web nova:** a la pantalla d'inici de l'app es pot triar entre `xbox.com/play` (clàssica) i `play.xbox.com` (nova).
+- **Catàleg de jocs del Núvol:** graella pròpia amb caràtules; es desa amb data i es renova sola cada dia.
 - **Repetidor a la xarxa local**: reenvia la partida a altres dispositius (navegador) amb els seus mandos, des del PC (`relay/`) o des de l'APK.
 - **Còpia de seguretat** de la configuració, els perfils de mando i els presets (exporta/importa un fitxer JSON).
 - **Prova de freqüència del mando**: mesura quants informes per segon arriben del mando (Bluetooth, cable, adaptador).
@@ -72,9 +74,32 @@ L'app implementa el pont `AppInterface`: ratolí i teclat natius (amb un servido
 
 L'app té una sola pantalla d'inici (la mateixa que la de PC) amb tres opcions: **Núvol** (Game Pass, sense consola), **Consoles** (les consoles vinculades i el joc remot) i **Xarxa local** (unir-se a la partida d'un altre dispositiu). A Android ocupa tota la pantalla; la pantalla d'inici nativa queda com a recurs («Pantalla clàssica», que surt al peu quan la tele passa una estona sense cap entrada).
 
+Mentre l'app llança una consola o un joc, o actualitza l'estat de les consoles, la web oficial d'Xbox queda tapada per una capa pròpia (connecting/error) i no es veu mai. Si alguna cosa falla, surt un error en català amb **Torna-ho a provar** i **Torna a l'inici**. L'estat de cada consola surt de l'última lectura real: si és vell o desconegut, diu «Desconeguda» amb l'hora de l'última lectura. El botó **↻ Actualitza l'estat** fa la consulta en segon pla i torna al panell amb la llista nova. La graella de jocs del Núvol es desa amb data, es renova sola cada dia i permet entrar directament a cada joc (també té **↻ Actualitza el catàleg**).
+
+Al peu de la pantalla d'inici hi ha el selector **Web: Clàssica / Nova** (tria `xbox.com/play` o `play.xbox.com`) i el botó **Copiar diagnòstic** (versió, web triada, relé, nombre de consoles i de jocs, última lectura i últim error; sense testimonis ni dades personals).
+
 **Opció A, sense instal·lar l'SDK:** puja el projecte a un repositori teu de GitHub i executa l'acció *Construeix l'APK* (pestanya Actions). Descarrega l'APK de l'artefacte `xcloud-catala-apk` i instal·la'l al mòbil (cal permetre fonts desconegudes).
 
 **Opció B, en local:** compila primer l'script (`bun build.ts --variant full`), obre la carpeta `android/` amb Android Studio i fes *Build → Build APK(s)*.
+
+## Aplicació d'escriptori (PC)
+
+La carpeta `desktop/` conté una app Electron amb el mateix relé local integrat i la mateixa pantalla d'inici que l'app d'Android.
+
+```bash
+bun build.ts --variant full          # genera dist/xcloud-catala.user.js
+cd desktop
+npm install
+npm start                            # obre l'app
+npm run dist                         # crea l'instal·lador (release/)
+```
+
+- **Capa pròpia:** en llançar una consola, un joc o actualitzar l'estat de les consoles, la web oficial d'Xbox no es veu: es tapa amb una capa pròpia fins que el vídeo ja es reprodueix (o fins que la sonda desa la llista). Si falla, surt una pantalla d'error en català amb **Torna-ho a provar** i **Torna a l'inici**.
+- **Consoles:** llista amb nom i estat honest (si la lectura és vella, «Desconeguda» i quan es va veure). El botó **↻ Actualitza l'estat** llegeix l'estat ara mateix amb la web amagada.
+- **Núvol (Game Pass):** graella de jocs desada per la sonda del catàleg. En triar un joc s'entra directament a `/play/launch/<slug>/<productId>`. El primer cop, si encara no hi ha catàleg, l'app el prepara amb la capa pròpia i torna a la graella; si no es pot llegir a temps, deixa oberta la web del Núvol perquè puguis jugar igualment. El catàleg es renova sol passat un dia (o amb **↻ Actualitza el catàleg**); si la lectura nova falla, es queda l'últim catàleg desat.
+- **Web clàssica o nova:** selector **Web: Clàssica / Nova** al peu de la pantalla d'inici (es desa a les preferències).
+- **Diagnòstic:** botó **Copiar diagnòstic** al peu (copia un text amb versió, relé, web, consoles, catàleg i últim error).
+- Proves: `npm run test:cover` (lògica de la capa i dels botons), `npm run test:probes` (sondes de consoles i catàleg) i `npm run test:smoke` (engega Electron de debò contra un servidor local que fa d'xbox.com i comprova els fluxos reals: actualitzar consoles, preparar el catàleg, error i botons «Torna-ho a provar» i «Torna a l'inici»). `npm run test:desktop` executa les dues primeres.
 
 ## Repetidor: veure la partida en més dispositius
 
@@ -137,7 +162,7 @@ El relé deixa que altres dispositius de la mateixa Wi-Fi vegin la teva partida 
 - L'amfitrió ha de tornar a codificar el vídeo per cada espectador: gasta CPU i bateria i afegeix una mica de latència. Al PC va bé; al mòbil, millor amb un o dos espectadors.
 - Només xarxa local (sense STUN/TURN).
 - Si la pàgina d'xbox.com bloqueja la connexió a `ws://127.0.0.1` (CSP del navegador), la consola del navegador ho mostrarà. A l'APK no passa.
-- Protocol i mesures de seguretat: [`relay/PROTOCOL.md`](relay/PROTOCOL.md). Proves automàtiques: `npm run test:relay`.
+- Protocol i mesures de seguretat: [`relay/PROTOCOL.md`](relay/PROTOCOL.md). Proves automàtiques: `npm run test:relay` i `npm run test:cover`.
 
 ## Com utilitzar l'adaptador de mandos
 

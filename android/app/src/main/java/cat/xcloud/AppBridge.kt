@@ -305,7 +305,11 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
             if (clean.length() == 0) return
             activity.getSharedPreferences("xcat", Context.MODE_PRIVATE).edit()
                 .putString("catalog", clean.toString())
+                // Quan es va llegir el catàleg: la pantalla d'inici ho ensenya i el renova sol passat un dia
+                .putLong("catalogAt", System.currentTimeMillis())
                 .apply()
+            // Si s'estava actualitzant el catàleg amb la capa pròpia, es torna a la graella
+            activity.catalogSaved()
         } catch (e: Exception) {
             // JSON inesperat: es manté la llista anterior
         }

@@ -16,16 +16,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import dgram from 'node:dgram';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  LAUNCH_TIMEOUT_MS, REFRESH_TIMEOUT_MS, CATALOG_TIMEOUT_MS,
+  isXboxHost, coverHashAction, navigationFailure, probeNeedsLogin,
+  normalizeWebMode, webUrls, catalogIsStale,
+} from './cover-logic.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 const RELAY_PORT_DEFAULT = 8787;
-const START_URL = process.env.XCAT_START_URL || 'https://www.xbox.com/play';
-// Llista de consoles vinculades / joc remot (xbox.com hi redirigeix a play.xbox.com/remoteplay)
-const CONSOLES_URL = process.env.XCAT_CONSOLES_URL || 'https://www.xbox.com/play/consoles';
+// Web clàssica (xbox.com/play) o web nova (play.xbox.com): es tria a la pantalla d'inici
+function webMode() { return normalizeWebMode(loadPrefs().webMode); }
+function cloudUrl() { return process.env.XCAT_START_URL || webUrls(webMode()).cloud; }
+function consolesUrl() { return process.env.XCAT_CONSOLES_URL || webUrls(webMode()).consoles; }
 // Connexió directa a una consola concreta (el que fa servir el panell «Les meves consoles»)
-const consoleUrl = (serverId) => `${CONSOLES_URL}/launch/${serverId}`;
+const consoleUrl = (serverId) => `${consolesUrl()}/launch/${serverId}`;
 // Inici de sessió amb codi: la pàgina oficial mostra un codi i un QR (www.xbox.com/tvsetup) i s'aprova des del mòbil
 const DEVICE_CODE_URL = process.env.XCAT_DEVICE_CODE_URL || 'https://play.xbox.com/auth/device-code';
 const SERVER_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -45,6 +51,8 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-features', 'VaapiVideoEncoder,VaapiVideoDecodeLinuxGL');
 }
 const ICON_PATH = path.join(__dirname, 'icon.png');
+// Aïllament per a les proves (no es barreja amb les preferències reals de l'usuari)
+if (process.env.XCAT_USERDATA) app.setPath('userData', process.env.XCAT_USERDATA);
 
 let mainWindow = null;
 let relay = null;
@@ -132,8 +140,13 @@ function saveCatalog(list) {
     art: (String(g && g.art || '').startsWith('https://') && String(g.art).length <= 400) ? String(g.art) : '',
   })).filter((g) => GAME_ID.test(g.id) && GAME_SLUG.test(g.slug) && g.title);
   if (!clean.length) return;
-  savePrefs({ catalog: clean });
+  savePrefs({ catalog: clean, catalogAt: Date.now() });
   console.log(`[desktop] Catàleg desat: ${clean.length} jocs`);
+  // Si s'estava preparant el catàleg amb la capa pròpia, es torna a la pantalla d'inici amb la graella
+  if (managed?.kind === 'catalog') {
+    resetFlow();
+    showStart('games');
+  }
 }
 
 function runPageProbes() {
@@ -270,22 +283,30 @@ function scanHosts(timeoutMs = 2000) {
   });
 }
 
+function showStart(hash) {
+  const p = findFile(path.join(__dirname, 'start.html'));
+  if (!p) { mainWindow?.loadURL(cloudUrl()); return; }
+  mainWindow?.loadFile(p, hash ? { hash } : undefined);
+}
+
+function playXcloud(mode) {
+  resetFlow();
+  mainWindow?.loadURL(mode === 'consoles' ? consolesUrl() : cloudUrl());
+}
+
+/** Obre el Núvol: amb catàleg recent, la graella; sense catàleg o amb un de vell, el torna a llegir amb la capa pròpia. */
+function openCloud() {
+  const prefs = loadPrefs();
+  if ((prefs.catalog || []).length && !catalogIsStale(prefs.catalogAt)) { resetFlow(); showStart('games'); return; }
+  startCatalogPrep(false);
+}
+
 // ---------------------------------------------------------------- Capa visual de connexió (amaga la web oficial)
 
-const LAUNCH_TIMEOUT_MS = 45000;
-const REFRESH_TIMEOUT_MS = 30000;
 let managed = null;      // { kind, url, title, timeoutMs, timeoutTitle, timeoutDetail, cssKey, poll, watchdog }
 let lastAttempt = null;  // dades per tornar-ho a provar des de la pantalla d'error
 let playingFlow = null;  // { url } després d'entrar a la partida (per detectar aturades)
 let coverOpen = false;   // s'està mostrant la pantalla d'error pròpia (data URL)
-
-function isXboxHost(url) {
-  try { return /(^|\.)xbox\.com$/.test(new URL(url).hostname); } catch (_) { return false; }
-}
-
-function isAuthHost(host) {
-  return /(^|\.)(live\.com|microsoftonline\.com|msauth\.net|msftauth\.net)$/.test(host);
-}
 
 function escapeHtml(text) {
   return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -296,23 +317,35 @@ function coverDataUrl(title, detail) {
   const css = [
     '*{box-sizing:border-box}',
     'html,body{height:100%;margin:0}',
-    "body{display:flex;align-items:center;justify-content:center;padding:24px;color:#fff;font:15px/1.45 'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif;",
+    "body{display:flex;align-items:center;justify-content:center;padding:24px;color:#fff;font:16px/1.5 'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif;",
     'background:radial-gradient(ellipse at 50% 35%,#0d3b1b 0%,#061a0d 48%,#000 100%)}',
     '.card{width:100%;max-width:560px;text-align:center;padding:30px 22px 24px;background:rgba(10,10,10,.82);box-shadow:inset 0 0 0 1px #262626,0 24px 70px rgba(0,0,0,.55);border-top:4px solid #ffd800}',
     '.ico{width:84px;height:84px;margin:0 auto 18px;border-radius:50%;display:grid;align-items:center;justify-items:center;background:#ffd800;color:#000;font-size:26px;font-weight:900}',
     'h1{margin:0 0 8px;font-size:23px;line-height:1.2;letter-spacing:-.01em}',
-    'p{margin:0 auto 20px;max-width:440px;color:#9aa89a}',
-    '.btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}',
-    'a.btn{flex:1 1 190px;display:inline-block;padding:14px 20px;text-decoration:none;text-transform:uppercase;font-weight:800;letter-spacing:.03em}',
-    '.btn.primary{background:#9bf00b;color:#000}',
-    '.btn{background:rgba(255,255,255,.1);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}',
+    'p{margin:0 auto 22px;max-width:440px;color:#b7c3b7}',
+    '.btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}',
+    '.btn{flex:1 1 200px;display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:14px 20px;border:0;cursor:pointer;text-transform:uppercase;font-family:inherit;font-size:16px;font-weight:800;letter-spacing:.02em;background:rgba(255,255,255,.12);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}',
+    '.btn.primary{background:#9bf00b;color:#000;box-shadow:none}',
+    '.btn:focus-visible{outline:3px solid #fff;outline-offset:3px}',
+    '@media (max-width:420px){body{padding:16px}.card{padding:24px 16px 20px}h1{font-size:20px}}',
   ].join('');
 
-  const html = '<!doctype html><html lang="ca"><head><meta charset="utf-8"><title>xCloud Català</title><style>' + css +
-    '</style></head><body><div class="card" role="alert"><div class="ico" aria-hidden="true">!</div>' +
-    '<h1>' + escapeHtml(title) + '</h1><p>' + escapeHtml(detail) + '</p><div class="btns">' +
-    '<a class="btn primary" href="#retry">Torna-ho a provar</a>' +
-    '<a class="btn" href="#home">Torna a l\'inici</a></div></div></body></html>';
+  // Botons (no enllaços): Chromium bloqueja navegar el marc principal d'una URL data:, fins i tot a un #hash.
+  // Es prem el pont XcatCover (preload → IPC) i, si no hi és, es prova el hash.
+  const html = '<!doctype html><html lang="ca"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>xCloud Català</title><style>' + css +
+    '</style></head><body><div class="card" role="alertdialog" aria-labelledby="ct" aria-describedby="cd">' +
+    '<div class="ico" aria-hidden="true">!</div>' +
+    '<h1 id="ct">' + escapeHtml(title) + '</h1><p id="cd">' + escapeHtml(detail) + '</p><div class="btns">' +
+    '<button type="button" class="btn primary" id="retry">Torna-ho a provar</button>' +
+    '<button type="button" class="btn" id="home">Torna a l\'inici</button></div></div>' +
+    '<script>(function(){' +
+    'function go(name){try{if(window.XcatCover&&typeof window.XcatCover[name]==="function"){window.XcatCover[name]();return;}}catch(e){}' +
+    'location.hash="#"+name;}' +
+    'document.getElementById("retry").onclick=function(){go("retry");};' +
+    'document.getElementById("home").onclick=function(){go("home");};' +
+    'try{document.getElementById("retry").focus();}catch(e){}' +
+    '})();</script></body></html>';
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 }
 
@@ -337,7 +370,13 @@ function showErrorCover(title, detail) {
   managed = null;
   playingFlow = null;
   coverOpen = true;
-  mainWindow?.loadURL(coverDataUrl(title, detail));
+  // Per al diagnòstic (botó «Copiar diagnòstic» de la pantalla d'inici)
+  savePrefs({ lastError: { title: String(title || ''), detail: String(detail || ''), at: Date.now() } });
+  // Fora del gestor de navegació (did-start-navigation): carregar-hi una adreça nova al mig de l'event fa petar Electron
+  const coverUrl = coverDataUrl(title, detail);
+  setImmediate(() => {
+    if (coverOpen && mainWindow) mainWindow.loadURL(coverUrl);
+  });
 }
 
 /** Tapa la web oficial amb una capa pròpia mentre l'app fa la gestió. */
@@ -367,9 +406,27 @@ function attachCover(flow) {
 
   if (!flow.watchdog) {
     flow.watchdog = setTimeout(() => {
-      if (managed === flow) showErrorCover(flow.timeoutTitle, flow.timeoutDetail);
+      if (managed !== flow) return;
+      // Si el catàleg no arriba a temps, no és un error: es deixa la web del Núvol oberta i es pot jugar igualment
+      if (flow.kind === 'catalog') abandonCatalogPrep(flow);
+      else showErrorCover(flow.timeoutTitle, flow.timeoutDetail);
     }, flow.timeoutMs);
   }
+}
+
+function abandonCatalogPrep(flow) {
+  clearTimers(flow);
+  if (flow.cssKey && mainWindow) mainWindow.webContents.removeInsertedCSS(flow.cssKey).catch(() => {});
+  managed = null;
+  coverOpen = false;
+  lastAttempt = null;
+  // Si ja hi havia un catàleg desat, es mostra (encara que sigui vell) en lloc de deixar la web oberta
+  if ((loadPrefs().catalog || []).length) {
+    console.log('[desktop] Catàleg no actualitzat a temps: es mostra l\'últim catàleg desat');
+    showStart('games');
+    return;
+  }
+  console.log('[desktop] Catàleg no llegit a temps: es deixa la web del Núvol oberta');
 }
 
 function onPlaying(flow) {
@@ -398,7 +455,7 @@ function launchOfficial(url, title) {
   startManaged({
     kind: 'launch', url, title, timeoutMs: LAUNCH_TIMEOUT_MS,
     timeoutTitle: "No s'ha pogut connectar",
-    timeoutDetail: 'La consola no ha respost a temps. Comprova que està encesa (o en espera) i que el joc remot està activat.',
+    timeoutDetail: "La consola no ha respost a temps. Comprova que està encesa (o en espera), que el joc remot està activat i que la sessió d'Xbox és oberta.",
   });
 }
 
@@ -415,54 +472,59 @@ function startGameLaunch(slug, productId) {
   const id = String(productId || '');
   if (!GAME_SLUG.test(s) || !GAME_ID.test(id)) return { error: 'Dades del joc no vàlides.' };
   if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
-  launchOfficial(START_URL.replace(/\/+$/, '') + '/launch/' + s + '/' + id, 'Obrint el joc…');
+  launchOfficial(cloudUrl().replace(/\/+$/, '') + '/launch/' + s + '/' + id, 'Obrint el joc…');
   return { ok: true };
 }
 
 function startConsoleRefresh() {
   if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
   startManaged({
-    kind: 'refresh', url: CONSOLES_URL, title: 'Actualitzant les consoles…', timeoutMs: REFRESH_TIMEOUT_MS,
+    kind: 'refresh', url: consolesUrl(), title: 'Actualitzant les consoles…', timeoutMs: REFRESH_TIMEOUT_MS,
     timeoutTitle: "No s'ha pogut actualitzar",
-    timeoutDetail: 'Xbox no ha respost a temps. Comprova que estàs connectat a internet i torna-ho a provar.',
+    timeoutDetail: "Xbox no ha respost a temps. Comprova la connexió a internet i que la sessió d'Xbox és oberta.",
+  });
+  return { ok: true };
+}
+
+/** Prepara el catàleg de jocs del Núvol amb la capa pròpia (primera obertura o catàleg vell) i torna a la graella. */
+function startCatalogPrep(force) {
+  const prefs = loadPrefs();
+  const hasCatalog = (prefs.catalog || []).length > 0;
+  if (hasCatalog && !force && !catalogIsStale(prefs.catalogAt)) {
+    resetFlow();
+    showStart('games');
+    return { ok: true };
+  }
+  if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
+  startManaged({
+    kind: 'catalog', url: cloudUrl(), timeoutMs: CATALOG_TIMEOUT_MS,
+    title: hasCatalog ? 'Actualitzant el catàleg de jocs…' : 'Preparant el catàleg de jocs…',
+    timeoutTitle: "No s'ha pogut llegir el catàleg",
+    timeoutDetail: 'Xbox no ha respost a temps. Es torna a obrir la web del Núvol.',
   });
   return { ok: true };
 }
 
 /** Si la navegació surt de la pàgina de la partida (llista de consoles, login…), es tracta com una fallada. */
 function checkNavigation(url) {
-  if (!url || url.startsWith('data:') || url === 'about:blank') return;
-  let host = '';
-  try { host = new URL(url).hostname; } catch (_) { return; }
-
-  if (managed && isAuthHost(host)) {
-    showErrorCover('Cal iniciar sessió',
-      "Torna a l'inici i inicia sessió des del mòbil amb el codi, o obre la web d'Xbox des del panell de les consoles.");
-    return;
-  }
-  if (managed) {
-    if (managed.kind === 'launch' && isXboxHost(url) && !url.includes('/launch/')) {
-      showErrorCover("No s'ha pogut connectar",
-        "Xbox ha tornat a una altra pàgina en lloc d'obrir la partida. Comprova que la consola està encesa (o en espera) i que el joc remot està activat.");
-    }
-    return;
-  }
-  if (playingFlow && isXboxHost(url) && !url.includes('/launch/')) {
-    showErrorCover("La partida s'ha aturat",
-      "La connexió amb la consola s'ha tancat. Pots tornar-ho a provar o tornar a l'inici.");
-  }
+  const fail = navigationFailure(managed, playingFlow, url);
+  if (fail) showErrorCover(fail.title, fail.detail);
 }
 
-/** Botons de la pantalla d'error (#retry / #home dins de la mateixa pàgina): es tracten aquí. */
-function handleCoverHash(url) {
-  if (!coverOpen || !url.startsWith('data:')) return false;
-  const action = url.endsWith('#retry') ? 'retry' : url.endsWith('#home') ? 'home' : '';
-  if (!action) return false;
+/** Botons de la pantalla d'error: «retry» torna a provar el darrer intent i «home» torna a l'inici. */
+function coverAction(action) {
+  if (!coverOpen || (action !== 'retry' && action !== 'home')) return false;
   coverOpen = false;
   const attempt = lastAttempt;
   if (action === 'retry' && attempt) startManaged(attempt);
   else { resetFlow(); showStart('consoles'); }
   return true;
+}
+
+/** Botons de la pantalla d'error si arriben com a hash (#retry / #home dins de la mateixa pàgina). */
+function handleCoverHash(url) {
+  const action = coverHashAction(url, coverOpen);
+  return action ? coverAction(action) : false;
 }
 
 /** Obre el visor (relay/viewer.html) connectat al relé d'un altre dispositiu, igual que ViewerActivity a Android. */
@@ -532,6 +594,26 @@ function appIcon() {
   return undefined;
 }
 
+/** Text per al botó «Copiar diagnòstic» de la pantalla d'inici (cap dada personal: noms i estats, no testimonis). */
+function diagnosticText() {
+  const prefs = loadPrefs();
+  let version = '?';
+  try { version = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || version; } catch (_) {}
+  const at = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
+  const info = {
+    app: 'escriptori (Electron)',
+    versio: version,
+    electron: process.versions.electron,
+    web: webMode() === 'new' ? 'nova (play.xbox.com)' : 'clàssica (xbox.com/play)',
+    rele: relayPort ? `actiu al port ${relayPort}` : 'aturat',
+    consoles: (prefs.consoles || []).map((c) => ({ nom: c.name, estat: c.state, lectura: at(c.seenAt) })),
+    cataleg: (prefs.catalog || []).length + ' jocs' + (prefs.catalogAt ? ' (desat ' + at(prefs.catalogAt) + ')' : ''),
+    ultimError: prefs.lastError ? { titol: prefs.lastError.title, detall: prefs.lastError.detail, quan: at(prefs.lastError.at) } : null,
+    pantallaInici: prefs.skipStart ? 'amagada' : 'visible',
+  };
+  return JSON.stringify(info, null, 2);
+}
+
 function createWindow() {
   const icon = appIcon();
 
@@ -577,8 +659,11 @@ function createWindow() {
   mainWindow.webContents.on('dom-ready', () => {
     if (managed) attachCover(managed);
   });
-  mainWindow.webContents.on('did-start-navigation', (_e, url, _isInPlace, isMainFrame) => {
-    if (isMainFrame) handleCoverHash(url);
+  mainWindow.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+    if (!isMainFrame) return;
+    if (handleCoverHash(url)) return;
+    // Avisa de seguida si la navegació surt de la partida o va al login (no cal esperar que carregui)
+    if (!isInPlace) checkNavigation(url);
   });
   mainWindow.webContents.on('did-navigate', (_e, url) => {
     if (handleCoverHash(url)) return;
@@ -605,6 +690,11 @@ function createWindow() {
     if (typeof message === 'string' && (message.includes('[BxC]') || message.includes('[xcat]') || message.includes('Bx') || level >= 2)) {
       console.log(`[page] ${message}`);
     }
+    // La sonda no ha trobat sessió: millor dir-ho de seguida que esperar el temps màxim
+    if (managed && probeNeedsLogin(message)) {
+      showErrorCover('Cal iniciar sessió',
+        "Torna a l'inici i inicia sessió des del mòbil amb el codi, o obre la web d'Xbox des del panell de les consoles.");
+    }
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -621,8 +711,10 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 
   // Pantalla d'inici (jugar o unir-se com a jugador remot), tret que s'hagi demanat anar directe a xCloud
-  if (process.env.XCAT_START_URL || loadPrefs().skipStart) {
-    mainWindow.loadURL(START_URL);
+  if (process.env.XCAT_SMOKE === '1') {
+    showStart();
+  } else if (process.env.XCAT_START_URL || loadPrefs().skipStart) {
+    mainWindow.loadURL(cloudUrl());
   } else {
     showStart();
   }
@@ -646,7 +738,7 @@ function buildMenu() {
         {
           label: 'Núvol (Game Pass)',
           accelerator: 'CmdOrCtrl+Shift+X',
-          click: () => playXcloud('cloud'),
+          click: () => openCloud(),
         },
         {
           label: 'Les meves consoles (llista pròpia)',
@@ -717,7 +809,16 @@ function setupIpc() {
     try { saveCatalog(typeof json === 'string' ? JSON.parse(json) : json); } catch (_) {}
   });
   ipcMain.handle('catalog:list', () => loadPrefs().catalog || []);
+  ipcMain.handle('catalog:prepare', (_event, force) => startCatalogPrep(!!force));
   ipcMain.handle('catalog:launch', (_event, slug, id) => startGameLaunch(slug, id));
+  ipcMain.handle('prefs:set', (_event, patch) => {
+    if (patch && typeof patch === 'object' && 'webMode' in patch) {
+      savePrefs({ webMode: normalizeWebMode(patch.webMode) });
+    }
+    return loadPrefs();
+  });
+  ipcMain.handle('xcat:diagnostic', () => diagnosticText());
+  ipcMain.on('cover:action', (_event, action) => coverAction(String(action || '')));
   ipcMain.handle('xcat:login', () => {
     resetFlow();
     mainWindow?.loadURL(DEVICE_CODE_URL);
@@ -729,6 +830,73 @@ function setupIpc() {
     savePrefs({ skipStart: !!o.skipStart });
     playXcloud(o.mode);
   });
+}
+
+// ---------------------------------------------------------------- Prova de fum real (XCAT_SMOKE=1)
+// La llança desktop/test/electron-smoke.mjs contra un servidor local que fa d'xbox.com. Comprova els fluxos
+// reals dins d'Electron: actualitzar consoles, preparar el catàleg i els botons #retry/#home de l'error.
+
+function smokeFail(message) {
+  const err = new Error(message);
+  err.smoke = true;
+  return err;
+}
+
+function waitFor(check, timeoutMs = 25000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = async () => {
+      let value = false;
+      try { value = await check(); } catch (_) {}
+      if (value) return resolve(true);
+      if (Date.now() - start > timeoutMs) return reject(smokeFail('temps exhaurit'));
+      setTimeout(tick, 100);
+    };
+    tick();
+  });
+}
+
+async function runSmoke() {
+  const url = () => { try { return mainWindow?.webContents.getURL() || ''; } catch (_) { return ''; } };
+  const ok = (msg) => console.log('[smoke] OK ' + msg);
+  try {
+    await waitFor(() => /\/start\.html(\?.*)?$/.test(url()));
+    ok('pantalla d\'inici carregada');
+
+    // 1. Actualitzar l'estat de les consoles: la sonda desa la llista i es torna al panell
+    startConsoleRefresh();
+    await waitFor(() => /\/start\.html#consoles$/.test(url()));
+    ok('actualitzar les consoles amb la capa pròpia');
+
+    // 2. Núvol sense catàleg: es prepara amb la capa pròpia i torna a la graella
+    openCloud();
+    await waitFor(() => /\/start\.html#games$/.test(url()));
+    if ((loadPrefs().catalog || []).length !== 4) throw smokeFail('el catàleg no s\'ha desat');
+    ok('preparar el catàleg del Núvol i obrir la graella');
+
+    // 3. Llançament que torna a la llista de consoles: error propi i «Torna-ho a provar» (la segona vegada arrenca)
+    startConsoleLaunch('FD0011223344556');
+    await waitFor(() => url().startsWith('data:') && coverOpen);
+    ok('pantalla d\'error pròpia en un llançament fallit');
+    await mainWindow.webContents.executeJavaScript("document.getElementById('retry').click()");
+    await waitFor(() => url().includes('/play/consoles/launch/FD0011223344556'));
+    await waitFor(() => managed === null && !!playingFlow);
+    ok('botó «Torna-ho a provar»: la partida arrenca i la capa es retira');
+
+    // 4. Error propi i «Torna a l'inici»
+    startConsoleLaunch('FD00HOMETEST');
+    await waitFor(() => url().startsWith('data:') && coverOpen);
+    await mainWindow.webContents.executeJavaScript("document.getElementById('home').click()");
+    await waitFor(() => /\/start\.html#consoles$/.test(url()));
+    ok('botó «Torna a l\'inici»');
+
+    console.log('[smoke] TOT OK');
+    resetFlow();
+    app.exit(0);
+  } catch (e) {
+    console.error('[smoke] FALLA:', (e && e.message) || e, '· adreça:', url());
+    app.exit(1);
+  }
 }
 
 // ---------------------------------------------------------------- Arrencada
@@ -757,6 +925,7 @@ app.whenReady().then(async () => {
   }
 
   createWindow();
+  if (process.env.XCAT_SMOKE === '1') runSmoke();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

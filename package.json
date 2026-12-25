@@ -23,7 +23,11 @@
   },
   "scripts": {
     "relay": "bun relay/relay.mjs",
-    "test:relay": "node --test --test-force-exit relay/test/relay.test.mjs relay/test/integration.test.mjs"
+    "test:relay": "node --test --test-force-exit relay/test/relay.test.mjs relay/test/integration.test.mjs",
+    "test:cover": "node --test desktop/test/cover-logic.test.mjs",
+    "test:probes": "node --test desktop/test/probes.test.mjs",
+    "test:desktop": "node --test desktop/test/cover-logic.test.mjs desktop/test/probes.test.mjs",
+    "test:smoke": "node desktop/test/electron-smoke.mjs"
   },
   "dependencies": {
     "qrcode-generator": "^2.0.4"

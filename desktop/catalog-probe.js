@@ -291,4 +291,13 @@
     }, wait);
   }
   schedule();
+
+  // Proves automàtiques (desktop/test/probes.test.mjs): funcions pures, sense efectes
+  try {
+    if (typeof window !== 'undefined' && typeof window.__xcatProbeCatalogExports === 'function') {
+      window.__xcatProbeCatalogExports({
+        kebab: kebab, slugFromHref: slugFromHref, finalize: finalize, sourceName: sourceName, collect: collect,
+      });
+    }
+  } catch (e) {}
 })();

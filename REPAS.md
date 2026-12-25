@@ -1,3 +1,58 @@
+## 1.261225.0001 — web clàssica/nova, catàleg amb data, diagnòstic, accessibilitat i prova real d'Electron
+
+- **Prova real d'Electron (`npm run test:smoke`):** `desktop/test/electron-smoke.mjs` aixeca un servidor local que fa
+  d'xbox.com i engega l'app amb `XCAT_SMOKE=1` (preferències aïllades amb `XCAT_USERDATA`). `main.mjs` fa els fluxos
+  reals dins d'Electron: actualitzar les consoles, preparar el catàleg del Núvol, error en un llançament fallit i els
+  botons «Torna-ho a provar» (la segona vegada arrenca) i «Torna a l'inici». 5 comprovacions en verd.
+- **Dos errors reals trobats per la prova i arreglats:**
+  - Els enllaços `#retry`/`#home` de la pantalla d'error no funcionaven: Chromium bloqueja navegar el marc principal d'una
+    URL `data:` (fins i tot a un hash). Ara són botons que criden el pont `XcatCover` (preload → IPC `cover:action`).
+  - Electron peta (violació d'accés) si es carrega la pàgina d'error amb `loadURL` dins del gestor
+    `did-start-navigation`. Ara es fa amb `setImmediate`, fora de l'event.
+  - El preload injectava l'script també en pàgines `data:` (error de `localStorage`); ara només s'injecta en
+    http/https d'xbox.com amb port estàndard.
+- **Web clàssica o web nova:** selector **Web: Clàssica / Nova** al peu de `start.html` (PC i Android). Es desa a la
+  preferència `webMode` (`classic`: `xbox.com/play` i `xbox.com/play/consoles`; `new`: `play.xbox.com/` i
+  `play.xbox.com/remoteplay`). Funcions pures `normalizeWebMode`, `webUrls` i `WEB_MODES` a `cover-logic.mjs`.
+- **Catàleg amb data i renovació automàtica:** es desa `catalogAt` (PC i Android). La graella mostra «Catàleg desat el
+  dd/mm/aaaa». Si té més de 24 h (`catalogIsStale`, `CATALOG_MAX_AGE_MS`), en prémer Núvol es torna a llegir amb la capa
+  pròpia; si la lectura falla o caduca el temps, es queda l'últim catàleg desat (PC) o la web oberta (Android). Botó
+  **↻ Actualitza el catàleg** a la graella (`catalog:prepare` amb `force` al PC; mode `catalog` a Android, tornada a la
+  graella amb `?games=1`).
+- **Diagnòstic:** botó **Copiar diagnòstic** al peu (PC: IPC `xcat:diagnostic`; Android: `XcatAndroid.diagnostic()`).
+  Copia versió, web, relé, consoles (nom/estat/lectura), catàleg (nombre i data) i últim error; sense testimonis. El PC
+  desa `lastError` quan surt la pantalla d'error. Fallback de còpia per al WebView antic.
+- **Accessibilitat i mides:** capa d'error del PC i `cover.html` amb text més gran (16 px), botons de 52 px d'alçada,
+  contrast més alt, `focus-visible`, `role="alertdialog"`, `aria-live`, `prefers-reduced-motion` i ajust per a
+  pantalles estretes. A `start.html`: botons i camps més grans (≥40–52 px), `focus-visible` en xips, botons d'icona,
+  llistes i accions, i animacions desactivades amb `prefers-reduced-motion`.
+- **Proves de les sondes (`npm run test:probes`):** les sondes exposen funcions pures (`window.__xcatProbeExports` /
+  `__xcatProbeCatalogExports`) i es proven en un entorn `vm` simulat: estats reals/desconeguts, `seenAt`, lectures
+  buides, testimoni GSSV (directe, `Auth.User.*` vàlid i caducat), slug deduït, validació i recollida d'enllaços.
+  Total: 15/15 proves de `test:desktop`.
+- **Versions:** Android 1.3.0 (versionCode 4); app d'escriptori 1.3.0.
+- Proves: `test:desktop` 15/15, `test:smoke` 5/5, `test:relay` 56/56, `compileDebugKotlin` correcte. No verificat en
+  dispositiu Android real.
+
+## 1.261223.0003 — capa del PC més robusta, catàleg automàtic, proves i documentació
+
+- **Corregit un error greu del PC:** en reescriure la capa visual havien desaparegut `showStart()` i `playXcloud()`, que
+  la pantalla d'inici, el menú i la preferència «No tornis a mostrar aquesta pantalla» necessiten. Restaurats.
+- **Lògica de la capa separada a `desktop/cover-logic.mjs`:** hosts, botons `#retry`/`#home`, errors de navegació i
+  avís de sessió absent. Es prova amb `npm run test:cover` (7 proves) sense obrir Electron. Afegida a `build.files`.
+- **Errors més ràpids i clars:** la navegació es comprova també a `did-start-navigation` (no cal esperar que carregui) i
+  el missatge de la sonda «sense testimoni de sessió» obre de seguida «Cal iniciar sessió» en lloc d'esperar el temps
+  màxim. Els textos de temps màxim recorden que cal tenir la sessió d'Xbox oberta.
+- **Catàleg del Núvol al PC:** si no hi ha catàleg desat, prémer Núvol (o el menú) obre la capa pròpia «Preparant el
+  catàleg de jocs…», executa la sonda amb la web amagada i torna a la pantalla d'inici amb la graella (`#games`). Si la
+  sonda no troba res en 30 s, no és un error: es retira la capa i queda oberta la web del Núvol. IPC nou
+  `catalog:prepare`, `XcatStart.prepareCatalog`; `start.html` amb `openGamesFromStore()`.
+- **Proves i documentació:** `README.md` amb secció de l'app d'escriptori i capa pròpia a Android; versió d'Android
+  apujada a 1.2.0 (versionCode 3).
+- **Electron reparat en local:** `desktop/node_modules/electron/dist` estava incomplet; extret del zip de la memòria
+  cau. `electron.exe --version` respon `v33.4.11`.
+- Proves: `npm run test:cover` 7/7, `npm run test:relay` 56/56, `bun build.ts` i `compileDebugKotlin` correctes.
+
 ## 1.261223.0002 — revisió: actualitzar l'estat de les consoles, catàleg al PC i botons de l'error del PC
 
 - **Botons de la capa d'error del PC arreglats:** abans eren enllaços `xcat-cover://` que depenien de `will-navigate` (poc

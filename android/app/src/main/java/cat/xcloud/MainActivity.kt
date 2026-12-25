@@ -103,6 +103,8 @@ class MainActivity : AppCompatActivity() {
     private var coverShown = false
     private var managedLaunch = false
     private var refreshFlow = false
+    /** S'està actualitzant el catàleg de jocs amb la capa pròpia (mode «catalog»). */
+    private var catalogFlow = false
     private var launchUrl = ""
     private var streamPlaying = false
     private var launchTimeout: Runnable? = null
@@ -116,6 +118,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val CLOUD_URL = "https://www.xbox.com/play"
         const val CONSOLES_URL = "https://www.xbox.com/play/consoles"
+        /** Web nova (play.xbox.com): la portada i el joc remot. */
+        const val NEW_CLOUD_URL = "https://play.xbox.com/"
+        const val NEW_CONSOLES_URL = "https://play.xbox.com/remoteplay"
         /**
          * Inici de sessió amb codi (pàgina oficial d'Xbox per a tele): mostra un codi i un QR de `www.xbox.com/tvsetup`
          * i la sessió s'aprova des del mòbil. Microsoft hi enllaça des de `xbox.com/<locale>/play/login/deviceCode`.
@@ -141,12 +146,20 @@ class MainActivity : AppCompatActivity() {
         /** Temps màxim que la capa de connexió espera el vídeo abans de donar la connexió per fallida. */
         private const val LAUNCH_TIMEOUT_MS = 45000L
         private const val REFRESH_TIMEOUT_MS = 30000L
+        private const val CATALOG_TIMEOUT_MS = 30000L
         /** `slug` i `productId` d'un joc del Núvol: la partida és `/play/launch/<slug>/<productId>`. */
         const val GAME_SLUG = "^[a-z0-9-]{1,64}$"
         const val GAME_ID = "^[A-Za-z0-9]{1,32}$"
-        fun consoleUrl(serverId: String) = "$CONSOLES_URL/launch/$serverId"
-        fun gameUrl(slug: String, productId: String) = "$CLOUD_URL/launch/$slug/$productId"
     }
+
+    /** Web triada a la pantalla d'inici: «classic» (xbox.com/play) o «new» (play.xbox.com). */
+    private fun newWeb(): Boolean =
+        getSharedPreferences("xcat", MODE_PRIVATE).getString("webmode", "classic") == "new"
+    private fun cloudUrlNow() = if (newWeb()) NEW_CLOUD_URL else CLOUD_URL
+    private fun consolesUrlNow() = if (newWeb()) NEW_CONSOLES_URL else CONSOLES_URL
+    private fun consoleUrl(serverId: String) = "${consolesUrlNow()}/launch/$serverId"
+    private fun gameUrl(slug: String, productId: String) =
+        "${cloudUrlNow().trimEnd('/')}/launch/$slug/$productId"
 
     // Dominis que es poden obrir dins l'app (inici de sessió de Microsoft inclòs)
     private val allowedHosts = listOf(
@@ -235,7 +248,7 @@ class MainActivity : AppCompatActivity() {
                 if (errorUrl != null && url != errorUrl) errorUrl = null
                 // Durant un llançament directe la web oficial no es veu mai: es queda tapada per la capa pròpia.
                 // Si la navegació surt de la pàgina de la partida (llista de consoles, login…), és un error i es diu.
-                if ((managedLaunch || refreshFlow) && !streamPlaying && !quittingStream) {
+                if ((managedLaunch || refreshFlow || catalogFlow) && !streamPlaying && !quittingStream) {
                     setCoverVisible(true)
                     val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
                     if (managedLaunch && isXboxHost(host) && !url.contains("/launch/")) {
@@ -281,8 +294,9 @@ class MainActivity : AppCompatActivity() {
                 if (!request.isForMainFrame) return
                 Log.i(TAG, "Error de xarxa ${error.errorCode} (${error.description}) a ${request.url}")
                 errorUrl = request.url.toString()
-                if ((managedLaunch || refreshFlow) && !streamPlaying) {
-                    showCoverError(errorTitle(),
+                if ((managedLaunch || refreshFlow || catalogFlow) && !streamPlaying) {
+                    if (catalogFlow) finishCatalogFlow()
+                    else showCoverError(errorTitle(),
                         "Error de xarxa (${error.errorCode}). Comprova la connexió a internet" +
                             if (refreshFlow) "." else " i que la consola està encesa (o en espera).")
                     return
@@ -298,8 +312,9 @@ class MainActivity : AppCompatActivity() {
                 if (!request.isForMainFrame || response.statusCode < 500) return
                 Log.i(TAG, "Error HTTP ${response.statusCode} a ${request.url}")
                 errorUrl = request.url.toString()
-                if ((managedLaunch || refreshFlow) && !streamPlaying) {
-                    showCoverError(errorTitle(),
+                if ((managedLaunch || refreshFlow || catalogFlow) && !streamPlaying) {
+                    if (catalogFlow) finishCatalogFlow()
+                    else showCoverError(errorTitle(),
                         "Xbox ha respost amb un error ($response.statusCode). Torna-ho a provar d'aquí una estona.")
                     return
                 }
@@ -369,17 +384,18 @@ class MainActivity : AppCompatActivity() {
             ?: if (serverId != null) consoleUrl(serverId)
             else if (gameSlug != null && gameId != null) gameUrl(gameSlug, gameId)
             else when (mode) {
-                "consoles", "refresh" -> CONSOLES_URL
+                "consoles", "refresh" -> consolesUrlNow()
                 "login" -> DEVICE_CODE_URL
-                else -> CLOUD_URL
+                else -> cloudUrlNow()
             }
-        // Llançament directe d'una consola o d'un joc (o actualització de l'estat de les consoles): la capa visual
-        // pròpia tapa la web oficial mentre aquesta fa la gestió. En un llançament només es retira quan l'script
-        // avisa que el vídeo ja es reprodueix.
+        // Llançament directe d'una consola o d'un joc (o actualització de l'estat de les consoles o del catàleg): la
+        // capa visual pròpia tapa la web oficial mentre aquesta fa la gestió. En un llançament només es retira quan
+        // l'script avisa que el vídeo ja es reprodueix.
         managedLaunch = serverId != null || (gameSlug != null && gameId != null)
         refreshFlow = mode == "refresh"
+        catalogFlow = mode == "catalog"
         launchUrl = url
-        if (managedLaunch || refreshFlow) {
+        if (managedLaunch || refreshFlow || catalogFlow) {
             // Recreada (rotació, memòria) amb la partida ja en marxa: no es torna a tapar
             streamPlaying = managedLaunch && savedInstanceState?.getBoolean(STATE_STREAM_PLAYING) == true
             if (!streamPlaying) {
@@ -412,7 +428,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun maybeUseDeviceCode(view: WebView, url: String) {
         // En un llançament o una actualització gestionats, una redirecció al login és un error de la capa pròpia
-        if (managedLaunch || refreshFlow) return
+        if (managedLaunch || refreshFlow || catalogFlow) return
         if (!UiKit.isTv(this) || errorShown || deviceCodeAttempted || sessionSeen || pastLogin) return
         // La pàgina de codi no es recarrega a si mateixa (seria un bucle de càrregues)
         if (url.startsWith(DEVICE_CODE_URL)) return
@@ -557,12 +573,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Tanca la web i obre la pantalla d'inici amb el panell «Les meves consoles» obert. Un sol cop per activitat. */
-    private fun returnHome() {
-        if ((!codeLoginFlow && !refreshFlow) || loginReturned) return
+    /**
+     * Tanca la web i obre la pantalla d'inici amb el panell «Les meves consoles» obert (o la graella de jocs, si
+     * `games`). Un sol cop per activitat.
+     */
+    private fun returnHome(games: Boolean = false) {
+        if ((!codeLoginFlow && !refreshFlow && !catalogFlow) || loginReturned) return
         loginReturned = true
         flushCookies()
-        startActivity(Intent(this, StartWebActivity::class.java).putExtra("consoles", true))
+        startActivity(
+            Intent(this, StartWebActivity::class.java)
+                .putExtra("consoles", !games)
+                .putExtra("games", games)
+        )
         finish()
     }
 
@@ -582,6 +605,16 @@ class MainActivity : AppCompatActivity() {
         if (!codeLoginFlow || loginReturned) return
         runOnUiThread { returnHome() }
     }
+
+    /** El catàleg s'ha desat ([AppBridge.saveCatalog]): si s'estava actualitzant, es torna a la graella de jocs. */
+    fun catalogSaved() {
+        if (!catalogFlow || loginReturned) return
+        runOnUiThread { returnHome(games = true) }
+    }
+
+    /** Hi ha algun catàleg desat (per tornar-hi si la lectura nova no arriba a temps). */
+    private fun hasCatalog(): Boolean =
+        (getSharedPreferences("xcat", MODE_PRIVATE).getString("catalog", "[]") ?: "[]").trim().length > 4
 
     /**
      * L'script de l'APK (assets/xcloud-catala.user.js). Per fer proves sense recompilar l'APK, si existeix
@@ -665,7 +698,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Amb la capa de connexió posada (encara no es juga), «Enrere» torna a la pantalla d'inici de l'app
-        if ((managedLaunch || refreshFlow) && coverShown && !streamPlaying) {
+        if ((managedLaunch || refreshFlow || catalogFlow) && coverShown && !streamPlaying) {
             goHomeFromCover()
             return
         }
@@ -701,7 +734,7 @@ class MainActivity : AppCompatActivity() {
     private fun quitStreamThenFinish() {
         if (quittingStream) return
         quittingStream = true
-        webView.loadUrl(CONSOLES_URL)
+        webView.loadUrl(consolesUrlNow())
         ui.postDelayed({ finish() }, 1200)
     }
 
@@ -799,14 +832,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun connectTitle(): String = when {
+        catalogFlow -> if (hasCatalog()) "Actualitzant el catàleg de jocs…" else "Preparant el catàleg de jocs…"
         refreshFlow -> "Actualitzant les consoles…"
         launchUrl.contains("/consoles/launch/") -> "Connectant amb la consola…"
         else -> "Obrint el joc…"
     }
 
-    private fun connectDetail(): String =
-        if (refreshFlow) "La web d'Xbox està fent la consulta en segon pla. Tornaràs al panell amb la llista nova."
-        else "La web d'Xbox està fent la gestió en segon pla. La partida apareixerà aquí mateix."
+    private fun connectDetail(): String = when {
+        catalogFlow -> "La web d'Xbox està llegint el catàleg en segon pla. Tornaràs a la graella de jocs."
+        refreshFlow -> "La web d'Xbox està fent la consulta en segon pla. Tornaràs al panell amb la llista nova."
+        else -> "La web d'Xbox està fent la gestió en segon pla. La partida apareixerà aquí mateix."
+    }
 
     private fun applyCover() {
         if (!coverReady) return
@@ -821,7 +857,11 @@ class MainActivity : AppCompatActivity() {
         applyCover()
     }
 
-    private fun errorTitle(): String = if (refreshFlow) "No s'ha pogut actualitzar" else "No s'ha pogut connectar"
+    private fun errorTitle(): String = when {
+        catalogFlow -> "No s'ha pogut llegir el catàleg"
+        refreshFlow -> "No s'ha pogut actualitzar"
+        else -> "No s'ha pogut connectar"
+    }
 
     /** Posa o treu la capa pròpia; mentre és posada, la web oficial queda invisible a sota. */
     private fun setCoverVisible(show: Boolean) {
@@ -850,14 +890,32 @@ class MainActivity : AppCompatActivity() {
     private fun startLaunchWatchdog() {
         cancelLaunchWatchdog()
         val r = Runnable {
-            if ((managedLaunch || refreshFlow) && !streamPlaying) {
-                showCoverError(errorTitle(),
-                    if (refreshFlow) "Xbox no ha respost a temps. Comprova que estàs connectat a internet i torna-ho a provar."
-                    else "La consola no ha respost a temps. Comprova que està encesa (o en espera) i que el joc remot està activat.")
+            if ((managedLaunch || refreshFlow || catalogFlow) && !streamPlaying) {
+                if (catalogFlow) {
+                    // Igual que al PC: si el catàleg no arriba a temps no és un error; es queda l'últim o la web oberta
+                    finishCatalogFlow()
+                } else {
+                    showCoverError(errorTitle(),
+                        if (refreshFlow) "Xbox no ha respost a temps. Comprova que estàs connectat a internet i torna-ho a provar."
+                        else "La consola no ha respost a temps. Comprova que està encesa (o en espera) i que el joc remot està activat.")
+                }
             }
         }
         launchTimeout = r
-        ui.postDelayed(r, if (refreshFlow) REFRESH_TIMEOUT_MS else LAUNCH_TIMEOUT_MS)
+        ui.postDelayed(r, when {
+            catalogFlow -> CATALOG_TIMEOUT_MS
+            refreshFlow -> REFRESH_TIMEOUT_MS
+            else -> LAUNCH_TIMEOUT_MS
+        })
+    }
+
+    /** El catàleg no ha arribat a temps: es torna a la graella amb l'últim desat o es retira la capa (web oberta). */
+    private fun finishCatalogFlow() {
+        if (!catalogFlow) return
+        cancelLaunchWatchdog()
+        catalogFlow = false
+        if (hasCatalog()) { goHomeFromCover(games = true); return }
+        setCoverVisible(false)
     }
 
     private fun cancelLaunchWatchdog() {
@@ -867,17 +925,21 @@ class MainActivity : AppCompatActivity() {
 
     /** Torna a carregar la partida (o l'actualització) sense ensenyar mai la web oficial. */
     private fun retryManagedLaunch() {
-        if (!managedLaunch && !refreshFlow) return
+        if (!managedLaunch && !refreshFlow && !catalogFlow) return
         streamPlaying = false
         errorUrl = null
         showCoverConnecting()
         webView.loadUrl(launchUrl)
     }
 
-    /** Torna a la pantalla d'inici de l'app (les meves consoles / les tres opcions). */
-    private fun goHomeFromCover() {
+    /** Torna a la pantalla d'inici de l'app (les meves consoles, la graella o les tres opcions). */
+    private fun goHomeFromCover(games: Boolean = false) {
         cancelLaunchWatchdog()
-        startActivity(Intent(this, StartWebActivity::class.java).putExtra("consoles", true))
+        startActivity(
+            Intent(this, StartWebActivity::class.java)
+                .putExtra("consoles", !games)
+                .putExtra("games", games)
+        )
         finish()
     }
 
