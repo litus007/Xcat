@@ -264,6 +264,16 @@
   .st { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; background: #e6e6e6; color: #000; }
   .st.on { background: var(--lime); }
   .st.standby { background: #ffd800; }
+  .seen { display: block; margin-top: 4px; color: #616161; font-size: 12px; }
+
+  /* Avís de previsualització (navegador, fora de l'app): cap dada d'exemple es presenta com a real */
+  .preview-badge {
+    position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 30;
+    display: none; padding: 4px 10px; background: #ffd800; color: #000;
+    font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; text-align: center;
+  }
+  body.preview .preview-badge { display: block; }
+  body.preview .pick .sub::after { content: ' · dades d\'exemple'; }
 
   .field { display: flex; align-items: center; gap: 12px; margin: 10px 0; padding: 4px 6px 4px 14px; background: #f2f2f2; border-bottom: 3px solid #000; }
   .field:focus-within { border-bottom-color: var(--green); }
@@ -351,6 +361,7 @@
 <canvas id="bg"></canvas>
 <div class="vignette"></div>
 
+<div class="preview-badge" id="previewBadge">Vista prèvia · dades d'exemple</div>
 <main>
   <div class="brand">
     <h1>xCloud Català</h1>
@@ -484,10 +495,10 @@
       <button class="icon-btn" id="cclose" aria-label="Tanca">✕</button>
     </header>
 
-    <div class="sect"><span>Consoles vinculades</span></div>
+    <div class="sect"><span>Consoles vinculades</span><button class="chip" id="crefresh">↻ Actualitza l'estat</button></div>
     <div class="hosts" id="clist"></div>
 
-    <p class="hint">La llista es desa quan obres la web d'Xbox des de l'app. Si encara no hi surt cap consola, obre-la i torna aquí: hi apareixeran amb l'estat (encesa, en espera o apagada).</p>
+    <p class="hint">L'estat surt de l'última lectura feta a la teva sessió d'Xbox. Si fa estona que no s'ha actualitzat, surt com a «Desconeguda». Prem «Actualitza l'estat» per llegir-lo ara mateix (la web oficial fa la consulta en segon pla, sense ensenyar-se).</p>
 
     <div class="actions">
       <button class="action primary" id="cweb">
@@ -675,15 +686,28 @@ function androidApi() {
     classic: async () => { window.XcatAndroid.classic(); },
     login: async () => { window.XcatAndroid.login(); },
     consoles: async () => { try { return JSON.parse(window.XcatAndroid.consoles() || '[]'); } catch (e) { return []; } },
-    launchConsole: async (id) => { window.XcatAndroid.launch(id); return { ok: true }; },
+    launchConsole: async (id) => {
+      let ok = true;
+      try { ok = window.XcatAndroid.launch(id) !== false; } catch (_) { ok = false; }
+      return ok ? { ok: true } : { error: 'No s\'ha pogut obrir la consola (identificador no vàlid).' };
+    },
+    refreshConsoles: async () => {
+      try { window.XcatAndroid.refreshConsoles(); return { ok: true }; } catch (_) { return { error: 'No es pot actualitzar l\'estat des d\'aquí.' }; }
+    },
     catalog: async () => { try { return JSON.parse(window.XcatAndroid.catalog() || '[]'); } catch (e) { return []; } },
-    launchGame: async (slug, id) => { window.XcatAndroid.launchGame(slug, id); return { ok: true }; },
+    launchGame: async (slug, id) => {
+      let ok = true;
+      try { ok = window.XcatAndroid.launchGame(slug, id) !== false; } catch (_) { ok = false; }
+      return ok ? { ok: true } : { error: 'No s\'ha pogut obrir el joc (dades no vàlides).' };
+    },
     remoteStart: async () => window.XcatAndroid.remoteStart(),
     remoteStatus: async () => window.XcatAndroid.remoteStatus(),
     remoteStop: async () => { window.XcatAndroid.remoteStop(); },
     getPrefs: async () => JSON.parse(window.XcatAndroid.getPrefs()),
   };
 }
+const isPreview = !window.XcatStart && !window.XcatAndroid;
+if (isPreview) document.body.classList.add('preview');
 const api = window.XcatStart || (window.XcatAndroid ? androidApi() : {
   scan: async () => [{ name: 'Sala (Android)', ip: '192.168.1.40', port: 8787, hostOnline: true }, { name: 'PC del menjador', ip: '192.168.1.22', port: 8787, hostOnline: false }],
   join: async () => ({ error: 'Previsualització: només funciona dins l\'app.' }),
@@ -696,6 +720,7 @@ const api = window.XcatStart || (window.XcatAndroid ? androidApi() : {
     { id: 'FD00AABBCCDDEEF', name: 'Xbox de l\'habitació', state: 'ConnectedStandby', type: 'XboxOneX' },
   ],
   launchConsole: async () => ({ error: 'Previsualització: només funciona dins de l\'app.' }),
+  refreshConsoles: async () => ({ error: 'Previsualització: només funciona dins de l\'app.' }),
   // Previsualització al navegador: jocs d'exemple per veure la graella
   catalog: async () => [
     { id: '9NBLGGH4R0GS', slug: 'halo-infinite', title: 'Halo Infinite', art: '' },
@@ -863,6 +888,18 @@ const CONSOLE_STATES = {
 
 function setCMsg(t, ok) { const m = $('cmsg'); m.textContent = t || ''; m.className = ok ? 'ok' : ''; }
 
+const STALE_STATE_MS = 5 * 60 * 1000;   // passat aquest temps, l'estat desat ja no es presenta com a actual
+
+/** «fa 3 min», «fa 2 h», «fa 4 dies»: edat d'una lectura, sense inventar res. */
+function ageText(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 1) return 'fa menys d\'un minut';
+  if (min < 60) return 'fa ' + min + ' min';
+  const h = Math.round(min / 60);
+  if (h < 24) return 'fa ' + h + ' h';
+  return 'fa ' + Math.round(h / 24) + ' dies';
+}
+
 function renderConsoles(list) {
   const box = $('clist');
   box.textContent = '';
@@ -883,11 +920,25 @@ function renderConsoles(list) {
     info.className = 'info';
     const nm = document.createElement('b');
     nm.textContent = c.name || 'Consola';
+
+    // Estat honest: només es diu «Encesa»/«En espera» si la lectura és recent; si no, «Desconeguda» i quan es va veure.
     const meta = CONSOLE_STATES[c.state] || CONSOLE_STATES.Unknown;
+    const seenAt = Number(c.seenAt) || 0;
+    const age = seenAt ? Date.now() - seenAt : -1;
+    const stale = age < 0 || age > STALE_STATE_MS;
     const st = document.createElement('span');
-    st.className = 'st ' + meta[1];
-    st.textContent = meta[0];
+    st.className = 'st ' + ((stale || c.state === 'Unknown') ? '' : meta[1]);
+    st.textContent = (stale || c.state === 'Unknown') ? 'Desconeguda' : meta[0];
     info.append(nm, st);
+    if (c.state && c.state !== 'Unknown') {
+      const note = document.createElement('small');
+      note.className = 'seen';
+      note.textContent = stale
+        ? 'Últim estat conegut: ' + meta[0].toLowerCase() + (age >= 0 ? ' (' + ageText(age) + ')' : '')
+        : 'Estat comprovat ' + ageText(age);
+      info.appendChild(note);
+    }
+
     const go = document.createElement('button');
     go.className = 'chip';
     go.textContent = 'Connecta';
@@ -933,6 +984,18 @@ function closeConsoles() {
 $('cclose').onclick = closeConsoles;
 $('cpanel').addEventListener('mousedown', e => { if (e.target === $('cpanel')) closeConsoles(); });
 $('cweb').onclick = () => { setCMsg('Obrint la web d\'Xbox…', true); api.play('consoles', $('skip').checked); };
+$('crefresh').onclick = async () => {
+  if (typeof api.refreshConsoles !== 'function') {
+    setCMsg('Actualitzar l\'estat només funciona dins de l\'app.');
+    return;
+  }
+  $('crefresh').disabled = true;
+  setCMsg('Actualitzant l\'estat de les consoles…', true);
+  let r = null;
+  try { r = await api.refreshConsoles(); } catch (_) {}
+  $('crefresh').disabled = false;
+  if (r && r.error) setCMsg(r.error);
+};
 
 /* ================= Jocs del Núvol ================= */
 // Graella amb els jocs que ha desat la sonda del catàleg (assets/catalog-probe.js). En triar-ne un s'entra

@@ -14,11 +14,15 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -38,6 +42,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 
 /**
  * Embolcall mínim d'xbox.com/play: carrega la pàgina en un WebView i hi injecta
@@ -91,6 +96,17 @@ class MainActivity : AppCompatActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private val wifiKeeper by lazy { WifiKeeper(this) }
 
+    // Capa visual pròpia que tapa la web oficial mentre l'app fa les gestions (llançament de consola/joc)
+    private var cover: WebView? = null
+    private var coverReady = false
+    private var coverData: CoverData? = null
+    private var coverShown = false
+    private var managedLaunch = false
+    private var refreshFlow = false
+    private var launchUrl = ""
+    private var streamPlaying = false
+    private var launchTimeout: Runnable? = null
+
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         fileCallback?.onReceiveValue(if (result.resultCode == Activity.RESULT_OK) uris else null)
@@ -107,6 +123,7 @@ class MainActivity : AppCompatActivity() {
         const val DEVICE_CODE_URL = "https://play.xbox.com/auth/device-code"
         /** Estat desat en recrear l'activitat (rotació, pèrdua de memòria). */
         private const val STATE_DEVICE_CODE = "deviceCodeAttempted"
+        private const val STATE_STREAM_PLAYING = "streamPlaying"
         /** Etiqueta dels missatges al logcat: `adb logcat -s xCloudCatala`. */
         const val TAG = "xCloudCatala"
         /** Orígens on s'injecta l'script (web clàssica i web nova d'xCloud). */
@@ -121,6 +138,9 @@ class MainActivity : AppCompatActivity() {
         private const val MIN_TV_WEBVIEW = 120
         /** `serverId` que retorna xHome per a cada consola. */
         const val SERVER_ID = "^[A-Za-z0-9_\\-]{1,64}$"
+        /** Temps màxim que la capa de connexió espera el vídeo abans de donar la connexió per fallida. */
+        private const val LAUNCH_TIMEOUT_MS = 45000L
+        private const val REFRESH_TIMEOUT_MS = 30000L
         /** `slug` i `productId` d'un joc del Núvol: la partida és `/play/launch/<slug>/<productId>`. */
         const val GAME_SLUG = "^[a-z0-9-]{1,64}$"
         const val GAME_ID = "^[A-Za-z0-9]{1,32}$"
@@ -145,7 +165,10 @@ class MainActivity : AppCompatActivity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
         webView = WebView(this)
-        setContentView(webView)
+        // Contenidor: la web oficial va a sota i la capa visual pròpia (cover.html) es posa a sobre quan cal
+        val root = FrameLayout(this)
+        root.addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        setContentView(root)
         hideSystemBars()
 
         // A la tele, el WebView del sistema és qui decodifica el vídeo de la consola: si és massa antic, cal avisar
@@ -210,6 +233,21 @@ class MainActivity : AppCompatActivity() {
                 currentUrl = url
                 // Una altra adreça vol dir que la pàgina d'error ja no es mostra: les sondes hi tornen
                 if (errorUrl != null && url != errorUrl) errorUrl = null
+                // Durant un llançament directe la web oficial no es veu mai: es queda tapada per la capa pròpia.
+                // Si la navegació surt de la pàgina de la partida (llista de consoles, login…), és un error i es diu.
+                if ((managedLaunch || refreshFlow) && !streamPlaying && !quittingStream) {
+                    setCoverVisible(true)
+                    val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
+                    if (managedLaunch && isXboxHost(host) && !url.contains("/launch/")) {
+                        showCoverError("No s'ha pogut connectar",
+                            "Xbox ha tornat a la llista de consoles en lloc d'obrir la partida. Comprova que la consola està encesa (o en espera) i que el joc remot està activat.")
+                    } else if (host.isNotEmpty() && !isXboxHost(host) &&
+                        (isHost(host, "login.live.com") || isHost(host, "login.microsoftonline.com") ||
+                            isHost(host, "msauth.net") || isHost(host, "msftauth.net"))) {
+                        showCoverError("Cal iniciar sessió",
+                            "Torna a l'inici i inicia sessió des del mòbil amb el codi, o obre la web d'Xbox des del panell de les consoles.")
+                    }
+                }
                 maybeUseDeviceCode(view, url)
                 if (codeLoginFlow) noteLoginProgress(url)
             }
@@ -243,6 +281,12 @@ class MainActivity : AppCompatActivity() {
                 if (!request.isForMainFrame) return
                 Log.i(TAG, "Error de xarxa ${error.errorCode} (${error.description}) a ${request.url}")
                 errorUrl = request.url.toString()
+                if ((managedLaunch || refreshFlow) && !streamPlaying) {
+                    showCoverError(errorTitle(),
+                        "Error de xarxa (${error.errorCode}). Comprova la connexió a internet" +
+                            if (refreshFlow) "." else " i que la consola està encesa (o en espera).")
+                    return
+                }
                 ErrorPage.show(view, request.url.toString())
             }
 
@@ -254,6 +298,11 @@ class MainActivity : AppCompatActivity() {
                 if (!request.isForMainFrame || response.statusCode < 500) return
                 Log.i(TAG, "Error HTTP ${response.statusCode} a ${request.url}")
                 errorUrl = request.url.toString()
+                if ((managedLaunch || refreshFlow) && !streamPlaying) {
+                    showCoverError(errorTitle(),
+                        "Xbox ha respost amb un error ($response.statusCode). Torna-ho a provar d'aquí una estona.")
+                    return
+                }
                 ErrorPage.show(view, request.url.toString())
             }
 
@@ -320,10 +369,23 @@ class MainActivity : AppCompatActivity() {
             ?: if (serverId != null) consoleUrl(serverId)
             else if (gameSlug != null && gameId != null) gameUrl(gameSlug, gameId)
             else when (mode) {
-                "consoles" -> CONSOLES_URL
+                "consoles", "refresh" -> CONSOLES_URL
                 "login" -> DEVICE_CODE_URL
                 else -> CLOUD_URL
             }
+        // Llançament directe d'una consola o d'un joc (o actualització de l'estat de les consoles): la capa visual
+        // pròpia tapa la web oficial mentre aquesta fa la gestió. En un llançament només es retira quan l'script
+        // avisa que el vídeo ja es reprodueix.
+        managedLaunch = serverId != null || (gameSlug != null && gameId != null)
+        refreshFlow = mode == "refresh"
+        launchUrl = url
+        if (managedLaunch || refreshFlow) {
+            // Recreada (rotació, memòria) amb la partida ja en marxa: no es torna a tapar
+            streamPlaying = managedLaunch && savedInstanceState?.getBoolean(STATE_STREAM_PLAYING) == true
+            if (!streamPlaying) {
+                showCoverConnecting()
+            }
+        }
         // El salt ja gastat sobreviu a la recreació: en restaurar la mateixa pàgina de login (on l'usuari era
         // després de «Enrere») no hi ha de tornar a saltar.
         deviceCodeAttempted = savedInstanceState != null && savedInstanceState.getBoolean(STATE_DEVICE_CODE)
@@ -349,6 +411,8 @@ class MainActivity : AppCompatActivity() {
      * «Enrere», es queda al login normal de Microsoft i no torna a saltar. L'intent es rearma quan la sessió s'inicia.
      */
     private fun maybeUseDeviceCode(view: WebView, url: String) {
+        // En un llançament o una actualització gestionats, una redirecció al login és un error de la capa pròpia
+        if (managedLaunch || refreshFlow) return
         if (!UiKit.isTv(this) || errorShown || deviceCodeAttempted || sessionSeen || pastLogin) return
         // La pàgina de codi no es recarrega a si mateixa (seria un bucle de càrregues)
         if (url.startsWith(DEVICE_CODE_URL)) return
@@ -495,7 +559,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Tanca la web i obre la pantalla d'inici amb el panell «Les meves consoles» obert. Un sol cop per activitat. */
     private fun returnHome() {
-        if (!codeLoginFlow || loginReturned) return
+        if ((!codeLoginFlow && !refreshFlow) || loginReturned) return
         loginReturned = true
         flushCookies()
         startActivity(Intent(this, StartWebActivity::class.java).putExtra("consoles", true))
@@ -511,6 +575,10 @@ class MainActivity : AppCompatActivity() {
      * és un asset local (la sonda no s'hi injecta), així que no pot encadenar-se amb la pàgina de codi.
      */
     fun consolesSaved() {
+        if (refreshFlow && !loginReturned) {
+            runOnUiThread { returnHome() }
+            return
+        }
         if (!codeLoginFlow || loginReturned) return
         runOnUiThread { returnHome() }
     }
@@ -581,6 +649,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         webView.saveState(outState)
         outState.putBoolean(STATE_DEVICE_CODE, deviceCodeAttempted)
+        outState.putBoolean(STATE_STREAM_PLAYING, streamPlaying)
     }
 
     /**
@@ -592,6 +661,12 @@ class MainActivity : AppCompatActivity() {
         // recorre l'historial del login i tornava a la pantalla d'iniciar sessió.
         if (codeLoginFlow && (sessionSeen || pastLogin) && !loginReturned) {
             returnHome()
+            return
+        }
+
+        // Amb la capa de connexió posada (encara no es juga), «Enrere» torna a la pantalla d'inici de l'app
+        if ((managedLaunch || refreshFlow) && coverShown && !streamPlaying) {
+            goHomeFromCover()
             return
         }
 
@@ -670,11 +745,173 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------------------------------------------------------------- Capa visual pròpia (amaga la web oficial)
+
+    private data class CoverData(val mode: String, val title: String, val detail: String, val canRetry: Boolean)
+
+    private fun isXboxHost(host: String) = isHost(host, "xbox.com")
+
+    /** Crea (o torna) la capa visual pròpia: una pàgina nostra que tapa completament la web oficial. */
+    private fun ensureCover(): WebView? {
+        cover?.let { return it }
+        val html = try {
+            assets.open("cover.html").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            return null
+        }
+
+        val wv = WebView(this)
+        wv.setBackgroundColor(0xFF061A0D.toInt())
+        with(wv.settings) {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        wv.addJavascriptInterface(CoverBridge(), "XcatCover")
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                coverReady = true
+                applyCover()
+            }
+        }
+        (webView.parent as? FrameLayout)?.addView(
+            wv,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        cover = wv
+        return wv
+    }
+
+    /** Botons de la capa visual (tornar-ho a provar / tornar a l'inici). */
+    inner class CoverBridge {
+        @JavascriptInterface
+        fun retry() {
+            ui.post { retryManagedLaunch() }
+        }
+
+        @JavascriptInterface
+        fun home() {
+            ui.post { goHomeFromCover() }
+        }
+    }
+
+    private fun connectTitle(): String = when {
+        refreshFlow -> "Actualitzant les consoles…"
+        launchUrl.contains("/consoles/launch/") -> "Connectant amb la consola…"
+        else -> "Obrint el joc…"
+    }
+
+    private fun connectDetail(): String =
+        if (refreshFlow) "La web d'Xbox està fent la consulta en segon pla. Tornaràs al panell amb la llista nova."
+        else "La web d'Xbox està fent la gestió en segon pla. La partida apareixerà aquí mateix."
+
+    private fun applyCover() {
+        if (!coverReady) return
+        val d = coverData ?: return
+        val js = "window.__xcatCover && window.__xcatCover.set(" + JSONObject.quote(d.mode) + "," +
+            JSONObject.quote(d.title) + "," + JSONObject.quote(d.detail) + "," + d.canRetry + ")"
+        cover?.evaluateJavascript(js, null)
+    }
+
+    private fun setCover(data: CoverData) {
+        coverData = data
+        applyCover()
+    }
+
+    private fun errorTitle(): String = if (refreshFlow) "No s'ha pogut actualitzar" else "No s'ha pogut connectar"
+
+    /** Posa o treu la capa pròpia; mentre és posada, la web oficial queda invisible a sota. */
+    private fun setCoverVisible(show: Boolean) {
+        coverShown = show
+        cover?.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) cover?.bringToFront()
+        webView.visibility = if (show) View.INVISIBLE else View.VISIBLE
+        if (!show) webView.bringToFront()
+    }
+
+    /** Ensenya la capa pròpia i amaga completament la web oficial (a sota, fent la feina). */
+    private fun showCoverConnecting() {
+        ensureCover() ?: return
+        setCoverVisible(true)
+        setCover(CoverData("connecting", connectTitle(), connectDetail(), false))
+        startLaunchWatchdog()
+    }
+
+    private fun showCoverError(title: String, detail: String) {
+        ensureCover() ?: return
+        cancelLaunchWatchdog()
+        setCoverVisible(true)
+        setCover(CoverData("error", title, detail, true))
+    }
+
+    private fun startLaunchWatchdog() {
+        cancelLaunchWatchdog()
+        val r = Runnable {
+            if ((managedLaunch || refreshFlow) && !streamPlaying) {
+                showCoverError(errorTitle(),
+                    if (refreshFlow) "Xbox no ha respost a temps. Comprova que estàs connectat a internet i torna-ho a provar."
+                    else "La consola no ha respost a temps. Comprova que està encesa (o en espera) i que el joc remot està activat.")
+            }
+        }
+        launchTimeout = r
+        ui.postDelayed(r, if (refreshFlow) REFRESH_TIMEOUT_MS else LAUNCH_TIMEOUT_MS)
+    }
+
+    private fun cancelLaunchWatchdog() {
+        launchTimeout?.let { ui.removeCallbacks(it) }
+        launchTimeout = null
+    }
+
+    /** Torna a carregar la partida (o l'actualització) sense ensenyar mai la web oficial. */
+    private fun retryManagedLaunch() {
+        if (!managedLaunch && !refreshFlow) return
+        streamPlaying = false
+        errorUrl = null
+        showCoverConnecting()
+        webView.loadUrl(launchUrl)
+    }
+
+    /** Torna a la pantalla d'inici de l'app (les meves consoles / les tres opcions). */
+    private fun goHomeFromCover() {
+        cancelLaunchWatchdog()
+        startActivity(Intent(this, StartWebActivity::class.java).putExtra("consoles", true))
+        finish()
+    }
+
+    /** L'script avisa (BxEventBus) que el vídeo ja es reprodueix: es retira la capa i es veu la partida. */
+    fun onStreamPlaying() {
+        runOnUiThread {
+            if (!managedLaunch || streamPlaying) return@runOnUiThread
+            streamPlaying = true
+            cancelLaunchWatchdog()
+            setCoverVisible(false)
+        }
+    }
+
+    /** L'script avisa que la partida s'ha aturat: si passava jugant, es torna a tapar la web oficial. */
+    fun onStreamStopped() {
+        runOnUiThread {
+            if (!managedLaunch) return@runOnUiThread
+            val wasPlaying = streamPlaying
+            streamPlaying = false
+            if (wasPlaying && !quittingStream) {
+                showCoverError("La partida s'ha aturat",
+                    "La connexió amb la consola s'ha tancat. Pots tornar-ho a provar o tornar a l'inici.")
+            }
+        }
+    }
+
     override fun onDestroy() {
         flushCookies()
         wifiKeeper.release()
+        cancelLaunchWatchdog()
         bridge?.destroy()
         // bridge.destroy() ja atura RelayService
+        cover?.destroy()
+        cover = null
         webView.destroy()
         super.onDestroy()
     }

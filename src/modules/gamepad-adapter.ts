@@ -814,7 +814,9 @@ export class GamepadAdapter {
         const toggle = (window as any).BX_EXPOSED?.toggleLocalCoOp;
         return typeof toggle === 'function' && !toggle.isStub;
     }
-    private lastCoOpToggle = 0;
+    // -Infinity: encara no s'ha commutat mai. Amb 0, el primer segon des que arrenca la pàgina es prenia com a «fa poc»
+    // i el cooperatiu no s'activava fins passat 1 s (provocava un comportament diferent segons el moment d'arrencada).
+    private lastCoOpToggle = Number.NEGATIVE_INFINITY;
 
     /** xCloud ha canviat el mode de cooperatiu: els mandos d'espectador es desconnecten i es tornen a connectar per ordre de ranura. */
     private reannounceSlotPads = (e: Event) => {

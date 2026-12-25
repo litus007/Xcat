@@ -58,16 +58,33 @@
     return null;
   }
 
+  // Només es guarden els estats que la consola pot tenir de debò. Qualsevol altre valor (o buit) és «Unknown»:
+  // abans qualsevol text desconegut podia acabar mostrat com si fos un estat real.
+  var KNOWN_STATES = { On: 1, Off: 1, ConnectedStandby: 1 };
+
+  function cleanState(value) {
+    var s = String(value || '').trim();
+    if (KNOWN_STATES[s]) return s;
+    // Variants habituals de l'API (minúscules, «Active»…)
+    var low = s.toLowerCase();
+    if (low === 'on' || low === 'active' || low === 'online') return 'On';
+    if (low === 'off' || low === 'offline') return 'Off';
+    if (low === 'connectedstandby' || low === 'standby' || low === 'sleep') return 'ConnectedStandby';
+    return 'Unknown';
+  }
+
   function report(list) {
     var clean = [];
+    var seenAt = Date.now();
     for (var i = 0; i < list.length && clean.length < 20; i++) {
       var c = list[i] || {};
       if (!c.serverId) continue;
       clean.push({
         id: String(c.serverId),
         name: String(c.deviceName || 'Consola').slice(0, 60),
-        state: String(c.powerState || 'Unknown').slice(0, 24),
+        state: cleanState(c.powerState),
         type: String(c.consoleType || '').slice(0, 24),
+        seenAt: seenAt,
       });
     }
     // Una lectura buida pot ser un error temporal: no esborra la llista que ja teníem

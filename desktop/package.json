@@ -23,6 +23,7 @@
       "start.html",
       "qr.js",
       "consoles-probe.js",
+      "catalog-probe.js",
       "icon.png",
       "icon.ico",
       {

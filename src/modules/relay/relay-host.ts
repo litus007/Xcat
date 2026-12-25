@@ -17,7 +17,7 @@ const INPUT_FRAME_SIZE = 26;
 const RETRY_MS = 4000;
 const HEARTBEAT_MS = 10000;
 const PEER_GRACE_MS = 60000;      // temps que es mantenen els parells WebRTC si cau la senyalització
-const PILL_VISIBLE_MS = 20000;
+const PILL_VISIBLE_MS = 12000;
 const DISCONNECT_GRACE_MS = 6000;   // temps que s'espera abans de refer la connexió d'un espectador "disconnected"
 const MIN_REBUILD_GAP_MS = 2000;    // separació mínima entre dues reconstruccions del mateix espectador
 const MAX_PEER_REBUILDS = 6;        // reconstruccions seguides sense arribar a connectar abans de rendir-se
@@ -174,7 +174,7 @@ export class RelayHost {
             onGrantP1: id => {
                 this.adapter.grantP1(id);
                 this.pushPadStates();
-                this.showPill(false, true);
+                this.showPill(true);
             },
             encoderReport: this.encoderReport,
             encoder: this.hwEncoder === null ? '' : this.hwEncoder ? `GPU (${(this.hwCodecMime || '').replace('video/', '')})` : 'CPU',
@@ -182,7 +182,7 @@ export class RelayHost {
             onSetPad: (id, choice) => {
                 this.adapter.setRemoteChoice(id, choice);
                 this.pushPadStates();
-                this.showPill(false, true);
+                this.showPill(true);
             },
             onIdentify: id => this.send({ type: 'signal', to: id, data: { type: 'identify' } }),
             clip: ClipRecorder.isSupported() ? {
@@ -835,7 +835,7 @@ export class RelayHost {
             if (this.viewers.has(from)) {
                 this.adapter.setRemoteChoice(from, data.slot);
                 this.pushPadStates();
-                this.showPill(false, true);
+                this.showPill(true);
             }
             return;
         }
@@ -1089,7 +1089,7 @@ export class RelayHost {
             this.encoderReport = `${report.join(' · ') || 'sense dades'} — el navegador pot enviar: ${Array.from(new Set(sendable)).join(', ') || '?'}`;
             console.log('%c[xCloud Català]%c Codificadors del relé:', 'color:#4caf50;font-weight:bold', '', this.encoderReport);
             this.applyBitrates();
-            this.showPill(false, true);
+            this.showPill(true);
         })().catch(() => {});
     }
 
@@ -1148,7 +1148,8 @@ export class RelayHost {
 
     private startDiagnostics() {
         this.diagTimer && window.clearInterval(this.diagTimer);
-        // Mentre hi hagi espectadors, la píndola mostra quants mandos envien dades (útil per diagnosticar)
+        // Mentre hi hagi espectadors, la píndola (si es veu) actualitza quants mandos envien dades. No es torna a
+        // ensenyar si ja s'havia amagat: només surt en esdeveniments (inici, unió, canvis de mando) i al clic.
         this.diagTimer = window.setInterval(() => {
             this.adapter.tick();
             this.pushPadStates();
@@ -1181,29 +1182,48 @@ export class RelayHost {
         return count;
     }
 
-    private showPill(autoHide: boolean, keepTimer = false) {
+    /**
+     * Retoc «Xbox» de la píndola: surt uns segons amb el PIN i l'estat i després es queda en una bombolla petita
+     * (📡, discreta) per poder obrir el tauler amb el toc. En entrar a la partida o rebre un espectador torna a
+     * sortir uns segons; en aturar el relé desapareix del tot.
+     */
+    private showPill(autoHide: boolean, refreshOnly = false) {
         if (!this.info) {
             return;
         }
 
+        // refreshOnly: només actualitza el text si la píndola ja hi és (no la torna a ensenyar)
         if (!this.$pill) {
+            if (refreshOnly) {
+                return;
+            }
+
             this.$pill = CE('div', { class: 'bx-relay-pill', title: 'Clic: codis QR, espectadors i guia (Ctrl+Alt+R)', style: 'pointer-events:auto;cursor:pointer' });
             this.$pill.addEventListener('click', () => this.togglePanel());
+            this.$pill.addEventListener('mouseenter', () => this.showPill(true));
+            this.$pill.addEventListener('focus', () => this.showPill(true));
             document.documentElement.appendChild(this.$pill);
         }
 
         const url = this.info.urls[0] ?? '';
         const viewers = this.viewers.size ? ` · ${t('relay-viewers', { count: this.viewers.size })} · ${t('relay-diag-input', { count: this.activeRemotePads() })}` : '';
         this.$pill.textContent = `${t('relay-ready', { pin: this.info.pin })}${url ? ' · ' + url : ''}${viewers}${this.encoderSummary()} · 📡 QR · v${SCRIPT_VERSION}`;
-        this.$pill.classList.remove('bx-gone');
+        this.$pill.classList.remove('bx-gone', 'bx-relay-mini');
         RelayPanel.refresh();
 
-        if (keepTimer) {
+        if (refreshOnly) {
             return;
         }
 
         this.hidePillTimer && window.clearTimeout(this.hidePillTimer);
-        this.hidePillTimer = autoHide ? window.setTimeout(() => this.hidePill(), PILL_VISIBLE_MS) : null;
+        this.hidePillTimer = autoHide ? window.setTimeout(() => this.minimizePill(), PILL_VISIBLE_MS) : null;
+    }
+
+    /** Passa la píndola a la bombolla petita; el tauler es continua obrint amb un toc o amb Ctrl+Alt+R. */
+    private minimizePill() {
+        this.hidePillTimer && window.clearTimeout(this.hidePillTimer);
+        this.hidePillTimer = null;
+        this.$pill?.classList.add('bx-relay-mini');
     }
 
     private hidePill() {

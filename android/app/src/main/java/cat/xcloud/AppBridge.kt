@@ -226,6 +226,23 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
     }
 
     /**
+     * Esdeveniments de la partida que l'script envia sol (BxEventBus → AppInterface): la capa visual pròpia de
+     * MainActivity els fa servir per amagar-se quan el vídeo ja es reprodueix i tornar a sortir si s'atura.
+     */
+    @JavascriptInterface
+    fun onStreamLoading() {}
+
+    @JavascriptInterface
+    fun onStreamPlaying() {
+        activity.onStreamPlaying()
+    }
+
+    @JavascriptInterface
+    fun onStreamStopped() {
+        activity.onStreamStopped()
+    }
+
+    /**
      * Llista de consoles de la sonda (assets/consoles-probe.js): la desa perquè la pantalla d'inici la pugui mostrar.
      * Si la lectura és buida no es toca la que ja teníem (pot ser un error temporal d'xHome).
      */
@@ -244,6 +261,8 @@ class AppBridge(private val activity: MainActivity, private val webView: WebView
                         .put("name", item.optString("name", "Consola").take(60))
                         .put("state", item.optString("state", "Unknown").take(24))
                         .put("type", item.optString("type", "").take(24))
+                        // Quan es va llegir l'estat: la pantalla d'inici no el presenta com a actual si és vell
+                        .put("seenAt", item.optLong("seenAt", 0L))
                 )
             }
             if (clean.length() == 0) return

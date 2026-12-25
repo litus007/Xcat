@@ -29,7 +29,8 @@ const consoleUrl = (serverId) => `${CONSOLES_URL}/launch/${serverId}`;
 // Inici de sessió amb codi: la pàgina oficial mostra un codi i un QR (www.xbox.com/tvsetup) i s'aprova des del mòbil
 const DEVICE_CODE_URL = process.env.XCAT_DEVICE_CODE_URL || 'https://play.xbox.com/auth/device-code';
 const SERVER_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const CONSOLES_PROBE_PATH = path.join(__dirname, 'consoles-probe.js');
+const GAME_SLUG = /^[a-z0-9-]{1,64}$/;
+const GAME_ID = /^[A-Za-z0-9]{1,32}$/;
 
 // Rendiment: el relé recodifica la partida (1080p60) per a cada espectador. Sense GPU (llista de bloqueig, límits de
 // segon pla) Chromium cau al codificador per programari i la imatge baixa a ~25 fps. Cal fixar-ho abans de «ready».
@@ -50,6 +51,7 @@ let relay = null;
 let relayPort = 0;
 let userScript = '';
 let consolesProbe = '';
+let catalogProbe = '';
 
 // ---------------------------------------------------------------- Rutes
 
@@ -89,14 +91,14 @@ function loadUserScript() {
 }
 
 /**
- * Sonda de consoles (consoles-probe.js): s'executa dins de la pàgina d'Xbox, que és l'única que té el testimoni
- * de sessió. Desa el nom i l'estat de cada consola a les preferències, i el panell «Les meves consoles» els llegeix.
+ * Sondes (consoles-probe.js i catalog-probe.js): s'executen dins d'una pàgina d'Xbox, que és l'única que té el
+ * testimoni de sessió. Desen el nom i l'estat de les consoles i el catàleg de jocs per a la pantalla d'inici.
  */
-function loadConsolesProbe() {
+function loadProbe(name) {
   try {
-    return fs.readFileSync(CONSOLES_PROBE_PATH, 'utf8');
+    return fs.readFileSync(path.join(__dirname, name), 'utf8');
   } catch (e) {
-    console.error('[desktop] No s\'ha pogut llegir consoles-probe.js:', e && e.message);
+    console.error(`[desktop] No s'ha pogut llegir ${name}:`, e && e.message);
     return '';
   }
 }
@@ -108,25 +110,47 @@ function saveConsoles(list) {
     name: String(c && c.name || 'Consola').slice(0, 60),
     state: String(c && c.state || 'Unknown').slice(0, 24),
     type: String(c && c.type || '').slice(0, 24),
+    // Quan es va llegir l'estat: la pantalla d'inici no el presenta com a actual si és vell
+    seenAt: Number(c && c.seenAt) || 0,
   })).filter((c) => SERVER_ID.test(c.id));
   if (!clean.length) return;
   savePrefs({ consoles: clean });
   console.log(`[desktop] Consoles desades: ${clean.map((c) => c.name).join(', ')}`);
+  // Si s'estava actualitzant l'estat des del panell, es torna a la pantalla d'inici amb la llista nova
+  if (managed?.kind === 'refresh') {
+    resetFlow();
+    showStart('consoles');
+  }
 }
 
-function refreshConsolesFromPage() {
-  if (!mainWindow || !consolesProbe) return;
+function saveCatalog(list) {
+  if (!Array.isArray(list) || !list.length) return;
+  const clean = list.slice(0, 60).map((g) => ({
+    id: String(g && g.id || ''),
+    slug: String(g && g.slug || ''),
+    title: String(g && g.title || '').trim().slice(0, 80),
+    art: (String(g && g.art || '').startsWith('https://') && String(g.art).length <= 400) ? String(g.art) : '',
+  })).filter((g) => GAME_ID.test(g.id) && GAME_SLUG.test(g.slug) && g.title);
+  if (!clean.length) return;
+  savePrefs({ catalog: clean });
+  console.log(`[desktop] Catàleg desat: ${clean.length} jocs`);
+}
+
+function runPageProbes() {
+  if (!mainWindow) return;
   let url = '';
   try { url = mainWindow.webContents.getURL(); } catch (_) { return; }
   let host = '';
   try { host = new URL(url).hostname; } catch (_) { return; }
   if (!/(^|\.)xbox\.com$/.test(host)) return;
-  // Amb una partida en marxa no es consulta xHome: la sonda no hi fa res i cada consulta és un inici de sessió més
-  if (url.includes('/launch/')) return;
-  console.log('[desktop] Sonda de consoles a', url);
-  mainWindow.webContents.executeJavaScript(consolesProbe).catch((e) => {
-    console.error('[desktop] La sonda de consoles no s\'ha executat:', e && e.message);
-  });
+  // Amb una partida en marxa o a la pàgina de codi no es consulta xHome: cada passada és un inici de sessió més
+  if (url.includes('/launch/') || url.includes('/auth/device-code')) return;
+  for (const script of [consolesProbe, catalogProbe]) {
+    if (!script) continue;
+    mainWindow.webContents.executeJavaScript(script).catch((e) => {
+      console.error('[desktop] Una sonda no s\'ha executat:', e && e.message);
+    });
+  }
 }
 
 async function startRelay() {
@@ -246,14 +270,199 @@ function scanHosts(timeoutMs = 2000) {
   });
 }
 
-function showStart(hash) {
-  const p = findFile(path.join(__dirname, 'start.html'));
-  if (!p) { mainWindow?.loadURL(START_URL); return; }
-  mainWindow?.loadFile(p, hash ? { hash } : undefined);
+// ---------------------------------------------------------------- Capa visual de connexió (amaga la web oficial)
+
+const LAUNCH_TIMEOUT_MS = 45000;
+const REFRESH_TIMEOUT_MS = 30000;
+let managed = null;      // { kind, url, title, timeoutMs, timeoutTitle, timeoutDetail, cssKey, poll, watchdog }
+let lastAttempt = null;  // dades per tornar-ho a provar des de la pantalla d'error
+let playingFlow = null;  // { url } després d'entrar a la partida (per detectar aturades)
+let coverOpen = false;   // s'està mostrant la pantalla d'error pròpia (data URL)
+
+function isXboxHost(url) {
+  try { return /(^|\.)xbox\.com$/.test(new URL(url).hostname); } catch (_) { return false; }
 }
 
-function playXcloud(mode) {
-  mainWindow?.loadURL(mode === 'consoles' ? CONSOLES_URL : START_URL);
+function isAuthHost(host) {
+  return /(^|\.)(live\.com|microsoftonline\.com|msauth\.net|msftauth\.net)$/.test(host);
+}
+
+function escapeHtml(text) {
+  return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** Pàgina pròpia (data URL) amb el mateix aspecte que la pantalla d'inici. Els botons són enllaços #retry / #home. */
+function coverDataUrl(title, detail) {
+  const css = [
+    '*{box-sizing:border-box}',
+    'html,body{height:100%;margin:0}',
+    "body{display:flex;align-items:center;justify-content:center;padding:24px;color:#fff;font:15px/1.45 'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif;",
+    'background:radial-gradient(ellipse at 50% 35%,#0d3b1b 0%,#061a0d 48%,#000 100%)}',
+    '.card{width:100%;max-width:560px;text-align:center;padding:30px 22px 24px;background:rgba(10,10,10,.82);box-shadow:inset 0 0 0 1px #262626,0 24px 70px rgba(0,0,0,.55);border-top:4px solid #ffd800}',
+    '.ico{width:84px;height:84px;margin:0 auto 18px;border-radius:50%;display:grid;align-items:center;justify-items:center;background:#ffd800;color:#000;font-size:26px;font-weight:900}',
+    'h1{margin:0 0 8px;font-size:23px;line-height:1.2;letter-spacing:-.01em}',
+    'p{margin:0 auto 20px;max-width:440px;color:#9aa89a}',
+    '.btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}',
+    'a.btn{flex:1 1 190px;display:inline-block;padding:14px 20px;text-decoration:none;text-transform:uppercase;font-weight:800;letter-spacing:.03em}',
+    '.btn.primary{background:#9bf00b;color:#000}',
+    '.btn{background:rgba(255,255,255,.1);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}',
+  ].join('');
+
+  const html = '<!doctype html><html lang="ca"><head><meta charset="utf-8"><title>xCloud Català</title><style>' + css +
+    '</style></head><body><div class="card" role="alert"><div class="ico" aria-hidden="true">!</div>' +
+    '<h1>' + escapeHtml(title) + '</h1><p>' + escapeHtml(detail) + '</p><div class="btns">' +
+    '<a class="btn primary" href="#retry">Torna-ho a provar</a>' +
+    '<a class="btn" href="#home">Torna a l\'inici</a></div></div></body></html>';
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+}
+
+function clearTimers(flow = managed) {
+  if (!flow) return;
+  if (flow.poll) clearInterval(flow.poll);
+  if (flow.watchdog) clearTimeout(flow.watchdog);
+  flow.poll = 0;
+  flow.watchdog = 0;
+}
+
+function resetFlow() {
+  clearTimers(managed);
+  managed = null;
+  playingFlow = null;
+  lastAttempt = null;
+}
+
+function showErrorCover(title, detail) {
+  console.log('[desktop] Pantalla d\'error pròpia:', title);
+  clearTimers(managed);
+  managed = null;
+  playingFlow = null;
+  coverOpen = true;
+  mainWindow?.loadURL(coverDataUrl(title, detail));
+}
+
+/** Tapa la web oficial amb una capa pròpia mentre l'app fa la gestió. */
+function attachCover(flow) {
+  if (!flow || managed !== flow || !mainWindow) return;
+  const css = 'html{background:#000!important}body>*{visibility:hidden!important}' +
+    'body::after{content:' + JSON.stringify(flow.title) + ';position:fixed;top:0;left:0;right:0;bottom:0;' +
+    'display:flex;align-items:center;justify-content:center;visibility:visible!important;color:#fff;' +
+    'background:radial-gradient(ellipse at 50% 35%,#0d3b1b 0%,#061a0d 48%,#000 100%);' +
+    'font:700 22px "Segoe UI",system-ui,Arial,sans-serif;z-index:2147483647}';
+  mainWindow.webContents.insertCSS(css).then((key) => {
+    if (managed === flow) flow.cssKey = key;
+  }).catch(() => {});
+
+  if (flow.kind === 'launch' && !flow.poll) {
+    flow.poll = setInterval(async () => {
+      if (managed !== flow || !mainWindow) return;
+      let playing = false;
+      try {
+        playing = await mainWindow.webContents.executeJavaScript(
+          "(() => { const v = document.querySelector('video'); return !!(v && !v.paused && v.readyState >= 2 && v.videoWidth > 0); })()"
+        );
+      } catch (_) {}
+      if (playing && managed === flow) onPlaying(flow);
+    }, 500);
+  }
+
+  if (!flow.watchdog) {
+    flow.watchdog = setTimeout(() => {
+      if (managed === flow) showErrorCover(flow.timeoutTitle, flow.timeoutDetail);
+    }, flow.timeoutMs);
+  }
+}
+
+function onPlaying(flow) {
+  clearTimers(flow);
+  if (flow.cssKey && mainWindow) {
+    mainWindow.webContents.removeInsertedCSS(flow.cssKey).catch(() => {});
+  }
+  managed = null;
+  playingFlow = { url: flow.url };
+  console.log('[desktop] Partida en marxa:', flow.url);
+}
+
+function startManaged(attempt) {
+  if (!mainWindow) return;
+  clearTimers(managed);
+  managed = null;
+  playingFlow = null;
+  coverOpen = false;
+  lastAttempt = attempt;
+  const flow = { ...attempt, cssKey: '', poll: 0, watchdog: 0 };
+  managed = flow;
+  mainWindow.loadURL(attempt.url);
+}
+
+function launchOfficial(url, title) {
+  startManaged({
+    kind: 'launch', url, title, timeoutMs: LAUNCH_TIMEOUT_MS,
+    timeoutTitle: "No s'ha pogut connectar",
+    timeoutDetail: 'La consola no ha respost a temps. Comprova que està encesa (o en espera) i que el joc remot està activat.',
+  });
+}
+
+function startConsoleLaunch(serverId) {
+  const id = String(serverId || '');
+  if (!SERVER_ID.test(id)) return { error: 'Identificador de consola no vàlid.' };
+  if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
+  launchOfficial(consoleUrl(id), 'Connectant amb la consola…');
+  return { ok: true };
+}
+
+function startGameLaunch(slug, productId) {
+  const s = String(slug || '');
+  const id = String(productId || '');
+  if (!GAME_SLUG.test(s) || !GAME_ID.test(id)) return { error: 'Dades del joc no vàlides.' };
+  if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
+  launchOfficial(START_URL.replace(/\/+$/, '') + '/launch/' + s + '/' + id, 'Obrint el joc…');
+  return { ok: true };
+}
+
+function startConsoleRefresh() {
+  if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
+  startManaged({
+    kind: 'refresh', url: CONSOLES_URL, title: 'Actualitzant les consoles…', timeoutMs: REFRESH_TIMEOUT_MS,
+    timeoutTitle: "No s'ha pogut actualitzar",
+    timeoutDetail: 'Xbox no ha respost a temps. Comprova que estàs connectat a internet i torna-ho a provar.',
+  });
+  return { ok: true };
+}
+
+/** Si la navegació surt de la pàgina de la partida (llista de consoles, login…), es tracta com una fallada. */
+function checkNavigation(url) {
+  if (!url || url.startsWith('data:') || url === 'about:blank') return;
+  let host = '';
+  try { host = new URL(url).hostname; } catch (_) { return; }
+
+  if (managed && isAuthHost(host)) {
+    showErrorCover('Cal iniciar sessió',
+      "Torna a l'inici i inicia sessió des del mòbil amb el codi, o obre la web d'Xbox des del panell de les consoles.");
+    return;
+  }
+  if (managed) {
+    if (managed.kind === 'launch' && isXboxHost(url) && !url.includes('/launch/')) {
+      showErrorCover("No s'ha pogut connectar",
+        "Xbox ha tornat a una altra pàgina en lloc d'obrir la partida. Comprova que la consola està encesa (o en espera) i que el joc remot està activat.");
+    }
+    return;
+  }
+  if (playingFlow && isXboxHost(url) && !url.includes('/launch/')) {
+    showErrorCover("La partida s'ha aturat",
+      "La connexió amb la consola s'ha tancat. Pots tornar-ho a provar o tornar a l'inici.");
+  }
+}
+
+/** Botons de la pantalla d'error (#retry / #home dins de la mateixa pàgina): es tracten aquí. */
+function handleCoverHash(url) {
+  if (!coverOpen || !url.startsWith('data:')) return false;
+  const action = url.endsWith('#retry') ? 'retry' : url.endsWith('#home') ? 'home' : '';
+  if (!action) return false;
+  coverOpen = false;
+  const attempt = lastAttempt;
+  if (action === 'retry' && attempt) startManaged(attempt);
+  else { resetFlow(); showStart('consoles'); }
+  return true;
 }
 
 /** Obre el visor (relay/viewer.html) connectat al relé d'un altre dispositiu, igual que ViewerActivity a Android. */
@@ -354,21 +563,41 @@ function createWindow() {
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     console.error(`[desktop] Ha fallat la càrrega (${code} ${desc}): ${url}`);
     if (isMainFrame && code !== -3) {
+      if (managed) {
+        const refresh = managed.kind === 'refresh';
+        showErrorCover(refresh ? "No s'ha pogut actualitzar" : "No s'ha pogut connectar",
+          `Error de xarxa (${code}): ${desc}. Comprova la connexió a internet.`);
+        return;
+      }
       const html = `<body style="background:#0b0b0b;color:#eee;font:16px Segoe UI,Arial;padding:40px"><h2>No s'ha pogut carregar Xbox Cloud Gaming</h2><p>${desc} (${code})</p><p>${url}</p><p>Comprova la connexió i prem Ctrl+R per tornar-ho a provar.</p></body>`;
       mainWindow?.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
     }
+  });
+  // La web oficial no es veu durant la gestió: es tapa fins que el vídeo ja es reprodueix
+  mainWindow.webContents.on('dom-ready', () => {
+    if (managed) attachCover(managed);
+  });
+  mainWindow.webContents.on('did-start-navigation', (_e, url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) handleCoverHash(url);
+  });
+  mainWindow.webContents.on('did-navigate', (_e, url) => {
+    if (handleCoverHash(url)) return;
+    checkNavigation(url);
+    runPageProbes();
+  });
+  mainWindow.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    if (handleCoverHash(url)) return;
+    runPageProbes();
   });
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
     console.error('[desktop] El procés de la pàgina ha caigut:', details.reason);
   });
   mainWindow.webContents.on('did-finish-load', () => {
     console.log('[desktop] Pàgina carregada:', mainWindow?.webContents.getURL());
-    // A la web d'Xbox, aprofita la sessió per actualitzar la llista de consoles de la pantalla d'inici
-    refreshConsolesFromPage();
-  });
-  // La web d'Xbox és una SPA: sense això, anar a «Consoles» sense recarregar no actualitza mai la llista
-  mainWindow.webContents.on('did-navigate-in-page', (_e, _url, isMainFrame) => {
-    if (isMainFrame) refreshConsolesFromPage();
+    // A la web d'Xbox, aprofita la sessió per actualitzar la llista de consoles i el catàleg
+    runPageProbes();
+    checkNavigation(mainWindow?.webContents.getURL() || '');
   });
 
   // Log d'errors de pàgina (ajuda a depurar)
@@ -427,7 +656,7 @@ function buildMenu() {
         {
           label: 'Inicia sessió des del mòbil (codi)',
           accelerator: 'CmdOrCtrl+Shift+L',
-          click: () => { mainWindow?.loadURL(DEVICE_CODE_URL); },
+          click: () => { resetFlow(); mainWindow?.loadURL(DEVICE_CODE_URL); },
         },
         {
           label: 'Obre les consoles a Xbox',
@@ -482,13 +711,15 @@ function setupIpc() {
   ipcMain.on('consoles:save', (_event, json) => {
     try { saveConsoles(typeof json === 'string' ? JSON.parse(json) : json); } catch (_) {}
   });
-  ipcMain.handle('consoles:launch', (_event, id) => {
-    const serverId = String(id || '');
-    if (!SERVER_ID.test(serverId)) return { error: 'Identificador de consola no vàlid.' };
-    mainWindow?.loadURL(consoleUrl(serverId));
-    return { ok: true };
+  ipcMain.handle('consoles:launch', (_event, id) => startConsoleLaunch(id));
+  ipcMain.handle('consoles:refresh', () => startConsoleRefresh());
+  ipcMain.on('catalog:save', (_event, json) => {
+    try { saveCatalog(typeof json === 'string' ? JSON.parse(json) : json); } catch (_) {}
   });
+  ipcMain.handle('catalog:list', () => loadPrefs().catalog || []);
+  ipcMain.handle('catalog:launch', (_event, slug, id) => startGameLaunch(slug, id));
   ipcMain.handle('xcat:login', () => {
+    resetFlow();
     mainWindow?.loadURL(DEVICE_CODE_URL);
     return { ok: true };
   });
@@ -512,7 +743,8 @@ app.whenReady().then(async () => {
   // UA sense «Electron/x»: xbox.com no ha de veure un navegador desconegut
   session.defaultSession.setUserAgent(app.userAgentFallback.replace(/\s(Electron|xcloud-catala-desktop)\/\S+/g, ''));
   userScript = loadUserScript();
-  consolesProbe = loadConsolesProbe();
+  consolesProbe = loadProbe('consoles-probe.js');
+  catalogProbe = loadProbe('catalog-probe.js');
   setupIpc();
   stripCsp();
   allowLocalViewerOrigin();

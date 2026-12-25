@@ -8,7 +8,7 @@ import { createRelay } from '../relay.mjs';
 import { connect, openSockets } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
-const ts = require('/home/claude/.npm-global/lib/node_modules/typescript');
+const ts = require('typescript');
 afterEach(() => { for (const s of openSockets) s.destroy(); openSockets.clear(); });
 
 const SRC = new URL('../../src/modules/', import.meta.url);

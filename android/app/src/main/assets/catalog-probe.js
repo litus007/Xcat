@@ -6,6 +6,7 @@
  * `/play/launch/<slug>/<productId>`, sense passar per la portada de la web.
  *
  *   Android → AppInterface.saveCatalog(json)   (AppBridge.kt)
+ *   PC      → window.XcatDesktop.saveCatalog() (preload.cjs → main.mjs)
  *
  * La portada és una SPA de React i el seu marcatge canvia: no es pot dependre només dels enllaços `/play/launch/`.
  * Per això es busquen els jocs en tres passades, de la pista més fiable a la més genèrica:
@@ -255,9 +256,11 @@
     }
 
     var json = JSON.stringify(result.games);
+    var bridge = (window.AppInterface && typeof window.AppInterface.saveCatalog === 'function' && window.AppInterface)
+      || (window.XcatDesktop && typeof window.XcatDesktop.saveCatalog === 'function' && window.XcatDesktop);
     try {
-      if (window.AppInterface && typeof window.AppInterface.saveCatalog === 'function') {
-        window.AppInterface.saveCatalog(json);
+      if (bridge) {
+        bridge.saveCatalog(json);
         saved = result.games.length;
         log(result.games.length + ' jocs desats' + suffix + ' · ' + sourceName(found.stats) + ' (' + counts + ')' +
           (result.derived ? ' · ' + result.derived + ' slugs deduïts del títol' : ''));

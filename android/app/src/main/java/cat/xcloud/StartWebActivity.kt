@@ -161,6 +161,17 @@ class StartWebActivity : AppCompatActivity() {
             }
         }
 
+        /** Torna a llegir l'estat de les consoles: la web oficial fa la consulta en segon pla i es torna al panell. */
+        @JavascriptInterface
+        fun refreshConsoles() {
+            runOnUiThread {
+                startActivity(
+                    Intent(this@StartWebActivity, MainActivity::class.java).putExtra("mode", "refresh")
+                )
+                finishAffinity()
+            }
+        }
+
         /** Consoles desades (JSON: id, name, state, type) per mostrar-les al panell «Les meves consoles». */
         @JavascriptInterface
         fun consoles(): String =
@@ -171,10 +182,10 @@ class StartWebActivity : AppCompatActivity() {
         fun catalog(): String =
             getSharedPreferences("xcat", Context.MODE_PRIVATE).getString("catalog", "[]") ?: "[]"
 
-        /** Connecta directament a un joc del Núvol (play/launch/{slug}/{productId}). */
+        /** Connecta directament a un joc del Núvol (play/launch/{slug}/{productId}). Retorna false si les dades no són vàlides. */
         @JavascriptInterface
-        fun launchGame(slug: String, productId: String) {
-            if (!Regex(MainActivity.GAME_SLUG).matches(slug) || !Regex(MainActivity.GAME_ID).matches(productId)) return
+        fun launchGame(slug: String, productId: String): Boolean {
+            if (!Regex(MainActivity.GAME_SLUG).matches(slug) || !Regex(MainActivity.GAME_ID).matches(productId)) return false
             runOnUiThread {
                 startActivity(
                     Intent(this@StartWebActivity, MainActivity::class.java)
@@ -184,6 +195,7 @@ class StartWebActivity : AppCompatActivity() {
                 )
                 finishAffinity()
             }
+            return true
         }
 
         /** Obre el comandament del mòbil (el PIN el mostra la pàgina). Retorna {ok, pin, port, urls}. */
@@ -213,10 +225,10 @@ class StartWebActivity : AppCompatActivity() {
             try { remote.stop() } catch (e: Exception) {}
         }
 
-        /** Connecta directament a una consola (play/consoles/launch/{serverId}). */
+        /** Connecta directament a una consola (play/consoles/launch/{serverId}). Retorna false si l'identificador no és vàlid. */
         @JavascriptInterface
-        fun launch(serverId: String) {
-            if (!Regex("^[A-Za-z0-9_\\-]{1,64}$").matches(serverId)) return
+        fun launch(serverId: String): Boolean {
+            if (!Regex("^[A-Za-z0-9_\\-]{1,64}$").matches(serverId)) return false
             runOnUiThread {
                 startActivity(
                     Intent(this@StartWebActivity, MainActivity::class.java)
@@ -225,6 +237,7 @@ class StartWebActivity : AppCompatActivity() {
                 )
                 finishAffinity()
             }
+            return true
         }
 
         /** Pantalla d'inici clàssica (nativa): es manté com a recurs si el WebView no va bé. */

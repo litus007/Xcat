@@ -88,7 +88,9 @@ export class BxEventBus<TEvents extends Record<string, any>> {
         'dialog.dismissed': 'onDialogDismissed',
     });
     static readonly Stream = new BxEventBus<StreamEvents>('stream', {
-        'state.loading': 'onStreamPlaying',
+        // «loading» i «playing» se separen perquè l'app pugui amagar la pantalla de càrrega de la web
+        // només quan el vídeo ja s'està reproduint de debò.
+        'state.loading': 'onStreamLoading',
         'state.playing': 'onStreamPlaying',
         'state.stopped': 'onStreamStopped',
     });

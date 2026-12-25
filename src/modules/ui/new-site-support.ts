@@ -22,7 +22,9 @@ export class NewSiteSupport {
     private static readonly HYDRATION_WAIT_MS = 4000;
     /** Moments (ms després de començar la partida) en què s'avisa la pàgina que la mida ha canviat. */
     private static readonly RELAYOUT_AT_MS = [300, 1200, 3000, 6000];
+    private static readonly BUTTON_ID = 'bx-new-site-settings';
     private static relayoutTimers: number[] = [];
+    private static playing = false;
 
     static setup() {
         BxLogger.warning(NewSiteSupport.LOG_TAG, 'play.xbox.com: suport experimental (sense parches del codi del joc)');
@@ -35,8 +37,16 @@ export class NewSiteSupport {
         // partida (a Android, amb les barres del sistema i el visor encara canviant). Si després la mida es corregeix
         // sense cap esdeveniment, el comandament queda desplaçat (només es recol·loca en obrir i tancar el seu editor).
         // Es reenvia «resize» uns instants després perquè es torni a calcular sol.
-        BxEventBus.Stream.on('state.playing', () => NewSiteSupport.relayout());
-        BxEventBus.Stream.on('state.stopped', () => NewSiteSupport.cancelRelayout());
+        BxEventBus.Stream.on('state.playing', () => {
+            NewSiteSupport.playing = true;
+            NewSiteSupport.syncButton();
+            NewSiteSupport.relayout();
+        });
+        BxEventBus.Stream.on('state.stopped', () => {
+            NewSiteSupport.playing = false;
+            NewSiteSupport.syncButton();
+            NewSiteSupport.cancelRelayout();
+        });
         window.addEventListener('orientationchange', () => window.setTimeout(NewSiteSupport.fireResize, 400));
         (window as any).XCAT && ((window as any).XCAT.relayout = () => NewSiteSupport.relayout());
 
@@ -71,19 +81,42 @@ export class NewSiteSupport {
             addCss();
         }
 
-        if (skipModule('button') || document.getElementById('bx-new-site-settings') || !document.body) {
+        if (skipModule('button') || document.getElementById(NewSiteSupport.BUTTON_ID) || !document.body) {
             return;
         }
 
+        if (!document.getElementById('bx-new-site-style')) {
+            // Botó discret (rodó, translúcid, només la roda dentada): abans era una barra verda gran que tapava
+            // el joc. A dins de la partida s'amaga del tot i torna en sortir.
+            document.documentElement.appendChild(CE('style', { id: 'bx-new-site-style' },
+                `#${NewSiteSupport.BUTTON_ID}{position:fixed;right:10px;bottom:10px;z-index:2147483000;width:34px;height:34px;` +
+                'padding:0;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.22);' +
+                'border-radius:50%;background:rgba(0,0,0,.5);color:#fff;font:400 16px/1 "Segoe UI",Arial,sans-serif;' +
+                'cursor:pointer;opacity:.5;transition:opacity .15s ease,background .15s ease,box-shadow .15s ease;' +
+                '-webkit-tap-highlight-color:transparent;}' +
+                `#${NewSiteSupport.BUTTON_ID}:hover,#${NewSiteSupport.BUTTON_ID}:focus-visible{opacity:1;background:rgba(0,0,0,.85);` +
+                'box-shadow:inset 0 0 0 2px rgba(255,255,255,.85);outline:none;}' +
+                `#${NewSiteSupport.BUTTON_ID}.bx-new-site-hidden{opacity:0;pointer-events:none;}`,
+            ));
+        }
+
         const $button = CE('button', {
-            id: 'bx-new-site-settings',
+            id: NewSiteSupport.BUTTON_ID,
             type: 'button',
             title: 'xCloud Català',
-            style: 'position:fixed;right:12px;bottom:12px;z-index:2147483000;padding:8px 14px;border:0;border-radius:0;' +
-                'background:#107c10;color:#fff;font:700 13px "Segoe UI",Arial,sans-serif;text-transform:uppercase;cursor:pointer;opacity:.92;',
-        }, 'xCloud Català ⚙');
+            'aria-label': 'xCloud Català: ajustos',
+        }, '⚙');
 
         $button.addEventListener('click', () => SettingsDialog.getInstance().show());
         document.body.appendChild($button);
+        NewSiteSupport.syncButton();
+    }
+
+    /** Amaga el botó mentre es juga (la partida ocupa tota la pantalla) i el torna quan s'atura. */
+    private static syncButton() {
+        const $button = document.getElementById(NewSiteSupport.BUTTON_ID);
+        if ($button) {
+            $button.classList.toggle('bx-new-site-hidden', NewSiteSupport.playing);
+        }
     }
 }

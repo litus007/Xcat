@@ -1,3 +1,47 @@
+## 1.261223.0002 — revisió: actualitzar l'estat de les consoles, catàleg al PC i botons de l'error del PC
+
+- **Botons de la capa d'error del PC arreglats:** abans eren enllaços `xcat-cover://` que depenien de `will-navigate` (poc
+  fiable per a esquemes desconeguts). Ara són `#retry` / `#home` dins de la mateixa pàgina i es tracten amb
+  `did-start-navigation` / `did-navigate` / `did-navigate-in-page` (amb un sol ús garantit).
+- **Codi de la capa del PC simplificat:** un sol objecte `managed` per a llançament i actualització (abans `launchFlow`,
+  `playingFlow` i `lastLaunchUrl` per separat).
+- **Actualitzar l'estat de les consoles:** botó «↻ Actualitza l'estat» al panell. Android: `mode=refresh` a `MainActivity`
+  (capa pròpia + sonda; en desar la llista torna al panell). PC: `consoles:refresh` fa el mateix amb la capa negra; la
+  sonda desada torna a `start.html#consoles`. Temps màxim 30 s, amb error propi i reintent. A la tele, `maybeUseDeviceCode`
+  no segresta aquest flux.
+- **Graella de jocs del Núvol al PC:** `catalog-probe.js` també hi és (còpia a `desktop/`, afegida a `build.files`),
+  envia el catàleg per `XcatDesktop.saveCatalog`, i el PC el desa i obre `/play/launch/<slug>/<id>` amb la mateixa capa
+  pròpia. Si encara no hi ha catàleg desat, el botó Núvol segueix obrint la web com abans.
+- **Prova intermitent del relé (trobada en revisar):** `lastCoOpToggle` començava a 0, i el primer segon de vida de la
+  pàgina `performance.now() - 0 < 1000` impedia activar el cooperatiu (la prova passava o fallava segons el moment
+  d'arrencada). Ara comença a `-Infinity`. Sense canvis al relé; 56/56 proves en verd.
+- Proves i compilació: `bun build.ts` i `compileDebugKotlin` correctes; sintaxi de `main.mjs`, `preload.cjs` i sondes
+  correcta; `start.html`/sondes/script sincronitzats entre PC i Android. **No verificat en marxa** (Electron del tot no
+  s'ha pogut executar aquí perquè falta el binari complet; la capa d'Android no s'ha provat en dispositiu).
+
+## 1.261223.0001 — capa visual pròpia (amaga la web oficial), estat honest de les consoles i UI més discreta
+
+- **La web oficial ja no es veu durant les gestions (Android):** quan des de la pantalla d'inici s'engega una consola o un
+  joc, `MainActivity` posa a sobre una capa pròpia (`assets/cover.html`) i deixa el WebView invisible mentre la web fa la
+  gestió. Només es retira quan l'script avisa que el vídeo ja es reprodueix (`AppBridge.onStreamPlaying`, via
+  `BxEventBus`). Si la connexió falla (temps exhaurit de 45 s, error de xarxa/HTTP, redirecció a la llista de consoles o
+  al login, o la partida s'atura), surt la nostra pantalla d'error amb «Torna-ho a provar» i «Torna a l'inici»; mai la web
+  oficial. `state.loading` ara avisa `onStreamLoading` (abans es confonia amb `onStreamPlaying`).
+- **El mateix a l'app de PC:** `desktop/main.mjs` tapa la pàgina oficial amb una capa negra fins que el vídeo es
+  reprodueix i, si el llançament falla o la partida s'atura, mostra la pàgina d'error pròpia (data URL) amb els dos botons.
+- **Fora informació inventada:** la sonda desa `seenAt` i només accepta estats reals (`On`, `Off`, `ConnectedStandby`;
+  la resta és `Unknown`). Si la lectura té més de 5 minuts, el panell diu «Desconeguda» amb «Últim estat conegut: … (fa X)».
+  Al navegador (fora de l'app) es marca «Vista prèvia · dades d'exemple». `launch`/`launchGame` retornen error si
+  l'identificador no és vàlid.
+- **Píndola del relé:** estil Xbox més compacte (fosc translúcid, vora verda, 11,5 px). Surt uns segons en iniciar la
+  partida, en unir-se algú o en canviar un mando i després queda en una bombolla petita (📡, 45 % d'opacitat) per obrir el
+  tauler amb un toc; en aturar el relé desapareix. El bucle de diagnòstic ja no la torna a ensenyar.
+- **Botó de play.xbox.com:** rodó de 34 px, fosc i translúcid (50 %), només la roda dentada; s'amaga del tot mentre es juga
+  i torna en sortir. Abans era una barra verda gran sempre visible.
+- **Cap canvi de lògica del relé.** Proves: 22/22 + 34/34 (`relay/test/integration.test.mjs` ara resol `typescript` del
+  `node_modules` local en lloc d'una ruta fixa d'una altra màquina). `compileDebugKotlin` correcte amb JDK 17.
+- **No verificat en dispositiu:** la capa de `MainActivity`/PC i l'amagada del botó en joc no s'han provat en marxa.
+
 ## 1.261129.0002 — la consola no es reprodueix a la tele i el vídeo es pausava al mòbil
 
 - **La tele veu un fotograma i s'atura amb error:** el vídeo de la consola (xHome) arriba per WebRTC amb H.264 i el

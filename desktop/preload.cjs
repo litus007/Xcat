@@ -17,6 +17,10 @@ contextBridge.exposeInMainWorld('XcatDesktop', {
   saveConsoles(list) {
     ipcRenderer.send('consoles:save', typeof list === 'string' ? list : JSON.stringify(list));
   },
+  /** Ho crida la sonda del catàleg (desktop/catalog-probe.js) des de la pàgina d'Xbox. */
+  saveCatalog(list) {
+    ipcRenderer.send('catalog:save', typeof list === 'string' ? list : JSON.stringify(list));
+  },
 });
 
 // Pantalla d'inici (start.html, local): només ella pot cercar partides i obrir el visor
@@ -27,6 +31,9 @@ if (location.protocol === 'file:' && /\/start\.html$/.test(location.pathname)) {
     play: (mode, skipNextTime) => ipcRenderer.invoke('xcloud:play', { mode: mode === 'consoles' ? 'consoles' : 'cloud', skipStart: !!skipNextTime }),
     consoles: () => ipcRenderer.invoke('consoles:list'),
     launchConsole: (id) => ipcRenderer.invoke('consoles:launch', id),
+    refreshConsoles: () => ipcRenderer.invoke('consoles:refresh'),
+    catalog: () => ipcRenderer.invoke('catalog:list'),
+    launchGame: (slug, id) => ipcRenderer.invoke('catalog:launch', slug, id),
     login: () => ipcRenderer.invoke('xcat:login'),
     getPrefs: () => ipcRenderer.invoke('prefs:get'),
   });
