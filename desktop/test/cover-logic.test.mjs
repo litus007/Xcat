@@ -4,6 +4,7 @@ import {
   isXboxHost, coverHashAction, navigationFailure, probeNeedsLogin, LOGIN_DETAIL,
   LAUNCH_TIMEOUT_MS, REFRESH_TIMEOUT_MS, CATALOG_TIMEOUT_MS,
   CATALOG_MAX_AGE_MS, WEB_MODES, normalizeWebMode, webUrls, catalogIsStale,
+  fitWindowBounds, WINDOW_MIN, WINDOW_DEFAULT,
 } from '../cover-logic.mjs';
 
 const DATA_COVER = 'data:text/html;charset=utf-8,%3Chtml%3E%3C%2Fhtml%3E';
@@ -79,6 +80,26 @@ test('web clàssica i web nova', () => {
   assert.equal(webUrls('classic').consoles, 'https://www.xbox.com/play/consoles');
   assert.equal(webUrls('new').cloud, 'https://play.xbox.com/');
   assert.equal(webUrls('new').consoles, 'https://play.xbox.com/remoteplay');
+});
+
+test('mida i posició de la finestra del PC', () => {
+  const screen = [{ x: 0, y: 0, width: 1920, height: 1080 }];
+  // Sense dades desades: mida per defecte i centrada
+  assert.deepEqual(fitWindowBounds(undefined, screen), { width: WINDOW_DEFAULT.width, height: WINDOW_DEFAULT.height, maximized: false });
+  // Dins de la pantalla: es recupera tota la geometria
+  assert.deepEqual(fitWindowBounds({ x: 100, y: 80, width: 1400, height: 900 }, screen),
+    { x: 100, y: 80, width: 1400, height: 900, maximized: false });
+  // D'una pantalla que ja no hi és: no es posiciona fora de vista
+  const other = fitWindowBounds({ x: 5000, y: 5000, width: 1200, height: 700 }, screen);
+  assert.equal(other.x, undefined);
+  assert.equal(other.y, undefined);
+  // Massa petita o massa gran: s'ajusta als límits
+  const small = fitWindowBounds({ width: 300, height: 200 }, screen);
+  assert.deepEqual({ w: small.width, h: small.height }, { w: WINDOW_MIN.width, h: WINDOW_MIN.height });
+  const big = fitWindowBounds({ width: 5000, height: 4000 }, screen);
+  assert.deepEqual({ w: big.width, h: big.height }, { w: 1920, h: 1080 });
+  // Maximitzada
+  assert.equal(fitWindowBounds({ width: 1200, height: 700, maximized: true }, screen).maximized, true);
 });
 
 test('el catàleg es renova passat un dia', () => {

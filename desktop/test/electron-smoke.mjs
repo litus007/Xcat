@@ -36,7 +36,8 @@ const CONSOLES = [{ id: 'FD0011223344556', name: 'Xbox Sala', state: 'On', type:
 
 const page = (body) => `<!doctype html><html><head><meta charset="utf-8"></head><body><script>${body}</script></body></html>`;
 const saveConsoles = page(`window.XcatDesktop && window.XcatDesktop.saveConsoles(${JSON.stringify(CONSOLES)});`);
-const saveCatalog = page(`window.XcatDesktop && window.XcatDesktop.saveCatalog(${JSON.stringify(GAMES)});`);
+// Retard breu: la prova pot veure que la capa pròpia és oberta mentre es llegeix el catàleg
+const saveCatalog = page(`setTimeout(function () { window.XcatDesktop && window.XcatDesktop.saveCatalog(${JSON.stringify(GAMES)}); }, 300);`);
 // Pàgina de partida simulada: el <video> es fa passar per un vídeo que ja es reprodueix
 const videoStub = page(`(() => {
   const v = document.createElement('video');
@@ -59,7 +60,8 @@ const server = http.createServer((req, res) => {
     return res.end(hits[p] === 1 ? redirectConsoles : videoStub);
   }
   if (p.startsWith('/play/consoles/launch/')) return res.end(redirectConsoles);
-  if (p.startsWith('/play/launch/')) return res.end(videoStub);
+  // Un joc: el primer intent falla (torna a la llista de consoles); el segon reprodueix
+  if (p.startsWith('/play/launch/')) return res.end(hits[p] === 1 ? redirectConsoles : videoStub);
   res.statusCode = 404;
   res.end(page('document.body.textContent = "404";'));
 });

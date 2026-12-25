@@ -10,7 +10,7 @@
  *   npm install && npm start
  */
 
-import { app, BrowserWindow, ipcMain, session, shell, Menu, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell, Menu, nativeImage, screen } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   LAUNCH_TIMEOUT_MS, REFRESH_TIMEOUT_MS, CATALOG_TIMEOUT_MS,
   isXboxHost, coverHashAction, navigationFailure, probeNeedsLogin,
-  normalizeWebMode, webUrls, catalogIsStale,
+  normalizeWebMode, webUrls, catalogIsStale, fitWindowBounds,
 } from './cover-logic.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -344,6 +344,7 @@ function coverDataUrl(title, detail) {
     'location.hash="#"+name;}' +
     'document.getElementById("retry").onclick=function(){go("retry");};' +
     'document.getElementById("home").onclick=function(){go("home");};' +
+    'document.addEventListener("keydown",function(e){if(e.key==="Escape"){go("home");}});' +
     'try{document.getElementById("retry").focus();}catch(e){}' +
     '})();</script></body></html>';
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
@@ -451,9 +452,9 @@ function startManaged(attempt) {
   mainWindow.loadURL(attempt.url);
 }
 
-function launchOfficial(url, title) {
+function launchOfficial(url, title, home) {
   startManaged({
-    kind: 'launch', url, title, timeoutMs: LAUNCH_TIMEOUT_MS,
+    kind: 'launch', url, title, home: home === 'games' ? 'games' : 'consoles', timeoutMs: LAUNCH_TIMEOUT_MS,
     timeoutTitle: "No s'ha pogut connectar",
     timeoutDetail: "La consola no ha respost a temps. Comprova que està encesa (o en espera), que el joc remot està activat i que la sessió d'Xbox és oberta.",
   });
@@ -463,7 +464,7 @@ function startConsoleLaunch(serverId) {
   const id = String(serverId || '');
   if (!SERVER_ID.test(id)) return { error: 'Identificador de consola no vàlid.' };
   if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
-  launchOfficial(consoleUrl(id), 'Connectant amb la consola…');
+  launchOfficial(consoleUrl(id), 'Connectant amb la consola…', 'consoles');
   return { ok: true };
 }
 
@@ -472,14 +473,14 @@ function startGameLaunch(slug, productId) {
   const id = String(productId || '');
   if (!GAME_SLUG.test(s) || !GAME_ID.test(id)) return { error: 'Dades del joc no vàlides.' };
   if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
-  launchOfficial(cloudUrl().replace(/\/+$/, '') + '/launch/' + s + '/' + id, 'Obrint el joc…');
+  launchOfficial(cloudUrl().replace(/\/+$/, '') + '/launch/' + s + '/' + id, 'Obrint el joc…', 'games');
   return { ok: true };
 }
 
 function startConsoleRefresh() {
   if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
   startManaged({
-    kind: 'refresh', url: consolesUrl(), title: 'Actualitzant les consoles…', timeoutMs: REFRESH_TIMEOUT_MS,
+    kind: 'refresh', url: consolesUrl(), title: 'Actualitzant les consoles…', home: 'consoles', timeoutMs: REFRESH_TIMEOUT_MS,
     timeoutTitle: "No s'ha pogut actualitzar",
     timeoutDetail: "Xbox no ha respost a temps. Comprova la connexió a internet i que la sessió d'Xbox és oberta.",
   });
@@ -497,7 +498,7 @@ function startCatalogPrep(force) {
   }
   if (!mainWindow) return { error: 'No hi ha cap finestra oberta.' };
   startManaged({
-    kind: 'catalog', url: cloudUrl(), timeoutMs: CATALOG_TIMEOUT_MS,
+    kind: 'catalog', url: cloudUrl(), timeoutMs: CATALOG_TIMEOUT_MS, home: 'games',
     title: hasCatalog ? 'Actualitzant el catàleg de jocs…' : 'Preparant el catàleg de jocs…',
     timeoutTitle: "No s'ha pogut llegir el catàleg",
     timeoutDetail: 'Xbox no ha respost a temps. Es torna a obrir la web del Núvol.',
@@ -517,7 +518,12 @@ function coverAction(action) {
   coverOpen = false;
   const attempt = lastAttempt;
   if (action === 'retry' && attempt) startManaged(attempt);
-  else { resetFlow(); showStart('consoles'); }
+  else {
+    // «Torna a l'inici» torna al panell d'on s'havia sortit: la graella (jocs) o les consoles
+    const hash = attempt && attempt.home === 'games' ? 'games' : 'consoles';
+    resetFlow();
+    showStart(hash);
+  }
   return true;
 }
 
@@ -617,9 +623,14 @@ function diagnosticText() {
 function createWindow() {
   const icon = appIcon();
 
+  // Mida i posició recordades de l'última vegada (ajustades a les pantalles actuals)
+  let workAreas = [];
+  try { workAreas = screen.getAllDisplays().map((d) => d.workArea); } catch (_) {}
+  const bounds = fitWindowBounds(loadPrefs().windowBounds, workAreas);
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: bounds.width,
+    height: bounds.height,
+    ...(bounds.x !== undefined ? { x: bounds.x, y: bounds.y } : {}),
     minWidth: 900,
     minHeight: 600,
     title: 'xCloud Català',
@@ -638,8 +649,21 @@ function createWindow() {
   if (process.platform === 'darwin' && icon) {
     app.dock?.setIcon(icon);
   }
+  if (bounds.maximized) mainWindow.maximize();
 
   mainWindow.setMenuBarVisibility(false);
+
+  // Desa la mida i la posició quan es mou, es redimensiona o es tanca
+  let boundsTimer = 0;
+  const saveBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized() || mainWindow.isFullScreen()) return;
+    const b = mainWindow.getBounds();
+    savePrefs({ windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height, maximized: mainWindow.isMaximized() } });
+  };
+  const scheduleBounds = () => { clearTimeout(boundsTimer); boundsTimer = setTimeout(saveBounds, 400); };
+  mainWindow.on('resize', scheduleBounds);
+  mainWindow.on('move', scheduleBounds);
+  mainWindow.on('close', () => { clearTimeout(boundsTimer); saveBounds(); });
 
   // Diagnòstic: si la càrrega falla es mostra el motiu en lloc d'una pantalla negra
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
@@ -883,12 +907,25 @@ async function runSmoke() {
     await waitFor(() => managed === null && !!playingFlow);
     ok('botó «Torna-ho a provar»: la partida arrenca i la capa es retira');
 
-    // 4. Error propi i «Torna a l'inici»
+    // 4. Error propi i «Torna a l'inici» (torna al panell d'on s'havia sortit)
     startConsoleLaunch('FD00HOMETEST');
     await waitFor(() => url().startsWith('data:') && coverOpen);
     await mainWindow.webContents.executeJavaScript("document.getElementById('home').click()");
     await waitFor(() => /\/start\.html#consoles$/.test(url()));
-    ok('botó «Torna a l\'inici»');
+    ok('botó «Torna a l\'inici» des d\'una consola: panell de consoles');
+
+    startGameLaunch('halo-infinite', '9NBLGGH4R0GS');
+    await waitFor(() => url().startsWith('data:') && coverOpen);
+    await mainWindow.webContents.executeJavaScript("document.getElementById('home').click()");
+    await waitFor(() => /\/start\.html#games$/.test(url()));
+    ok('botó «Torna a l\'inici» des d\'un joc: graella de jocs');
+
+    // 5. Catàleg vell (més d'un dia): el Núvol el torna a llegir amb la capa pròpia
+    savePrefs({ catalogAt: Date.now() - 25 * 60 * 60 * 1000 });
+    openCloud();
+    await waitFor(() => url() === cloudUrl());
+    await waitFor(() => /\/start\.html#games$/.test(url()));
+    ok('catàleg vell: es renova sol i torna a la graella');
 
     console.log('[smoke] TOT OK');
     resetFlow();

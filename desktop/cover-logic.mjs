@@ -29,6 +29,30 @@ export function catalogIsStale(catalogAt, now = Date.now()) {
   return !at || now - at > CATALOG_MAX_AGE_MS;
 }
 
+/** Mida mínima, mida per defecte i ajust de la finestra del PC a les pantalles disponibles. */
+export const WINDOW_MIN = { width: 900, height: 600 };
+export const WINDOW_DEFAULT = { width: 1280, height: 800 };
+
+export function fitWindowBounds(saved, workAreas = []) {
+  const area = workAreas[0] || null;
+  const maxW = area ? area.width : 100000;
+  const maxH = area ? area.height : 100000;
+  let width = Number(saved && saved.width) || WINDOW_DEFAULT.width;
+  let height = Number(saved && saved.height) || WINDOW_DEFAULT.height;
+  width = Math.min(Math.max(width, Math.min(WINDOW_MIN.width, maxW)), maxW);
+  height = Math.min(Math.max(height, Math.min(WINDOW_MIN.height, maxH)), maxH);
+  const out = { width: Math.round(width), height: Math.round(height), maximized: !!(saved && saved.maximized) };
+  // La posició només es recupera si la finestra cau dins d'algun monitor (almenys 60 px visibles)
+  const x = Number(saved && saved.x);
+  const y = Number(saved && saved.y);
+  if (saved && Number.isFinite(x) && Number.isFinite(y)) {
+    const visible = workAreas.some((a) => x + width > a.x + 60 && x < a.x + a.width - 60 &&
+      y + height > a.y + 60 && y < a.y + a.height - 60);
+    if (visible) { out.x = Math.round(x); out.y = Math.round(y); }
+  }
+  return out;
+}
+
 export function isXboxHost(url) {
   try { return /(^|\.)xbox\.com$/.test(new URL(url).hostname); } catch (_) { return false; }
 }

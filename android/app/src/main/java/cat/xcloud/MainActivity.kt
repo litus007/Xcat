@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity() {
     private var refreshFlow = false
     /** S'està actualitzant el catàleg de jocs amb la capa pròpia (mode «catalog»). */
     private var catalogFlow = false
+    /** «Torna a l'inici» torna a la graella de jocs (true) o al panell de consoles (false). */
+    private var homeGames = false
     private var launchUrl = ""
     private var streamPlaying = false
     private var launchTimeout: Runnable? = null
@@ -394,6 +396,7 @@ class MainActivity : AppCompatActivity() {
         managedLaunch = serverId != null || (gameSlug != null && gameId != null)
         refreshFlow = mode == "refresh"
         catalogFlow = mode == "catalog"
+        homeGames = (gameSlug != null && gameId != null) || catalogFlow
         launchUrl = url
         if (managedLaunch || refreshFlow || catalogFlow) {
             // Recreada (rotació, memòria) amb la partida ja en marxa: no es torna a tapar
@@ -699,7 +702,7 @@ class MainActivity : AppCompatActivity() {
 
         // Amb la capa de connexió posada (encara no es juga), «Enrere» torna a la pantalla d'inici de l'app
         if ((managedLaunch || refreshFlow || catalogFlow) && coverShown && !streamPlaying) {
-            goHomeFromCover()
+            goHomeFromCover(homeGames)
             return
         }
 
@@ -827,7 +830,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun home() {
-            ui.post { goHomeFromCover() }
+            ui.post { goHomeFromCover(homeGames) }
         }
     }
 

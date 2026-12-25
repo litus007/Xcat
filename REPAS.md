@@ -1,3 +1,18 @@
+## 1.261225.0002 — finestra recordada, «Torna a l'inici» al panell correcte i més proves reals
+
+- **Mida i posició de la finestra del PC:** es desa a `windowBounds` (preferències) en moure, redimensionar o tancar, i
+  es recupera en obrir l'app (`fitWindowBounds` a `cover-logic.mjs`, ajustada a les pantalles actuals; si la posició ja
+  no és visible, la finestra es centra). Recorda també si estava maximitzada.
+- **«Torna a l'inici» torna al panell d'on s'havia sortit:** després d'un error en un joc del Núvol obre la graella
+  (`#games`); en una consola, una actualització o una lectura de catàleg, el panell de consoles. Igual a Android
+  (`homeGames` a `MainActivity`).
+- **Escape a la capa d'error:** en un error, `Esc` fa el mateix que «Torna a l'inici» (PC i `cover.html`).
+- **Prova de fum ampliada (`npm run test:smoke`):** ara 7 comprovacions: afegeix l'error d'un joc amb tornada a la
+  graella i el catàleg vell (més d'un dia) que es renova sol amb la capa pròpia.
+- **Proves:** `test:desktop` 16/16 (nova prova de la geometria de la finestra), `test:smoke` 7/7, `compileDebugKotlin`
+  correcte. Versions: Android 1.3.1 (versionCode 5), escriptori 1.3.1.
+- No verificat: dispositiu Android real; l'app empaquetada no s'ha obert.
+
 ## 1.261225.0001 — web clàssica/nova, catàleg amb data, diagnòstic, accessibilitat i prova real d'Electron
 
 - **Prova real d'Electron (`npm run test:smoke`):** `desktop/test/electron-smoke.mjs` aixeca un servidor local que fa

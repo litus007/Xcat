@@ -116,6 +116,11 @@
   // Comandament de la tele: les fletxes mouen el focus entre els dos botons i A/Intro els prem
   document.addEventListener('keydown', function (e) {
     var key = e.key;
+    // Escape (teclat) torna a l'inici quan hi ha un error
+    if (key === 'Escape') {
+      if (!$('retry').hidden) call('home');
+      return;
+    }
     if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
       if ($('retry').hidden) return;
       ($('retry') === document.activeElement ? $('home') : $('retry')).focus();

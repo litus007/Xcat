@@ -98,6 +98,8 @@ npm run dist                         # crea l'instal·lador (release/)
 - **Consoles:** llista amb nom i estat honest (si la lectura és vella, «Desconeguda» i quan es va veure). El botó **↻ Actualitza l'estat** llegeix l'estat ara mateix amb la web amagada.
 - **Núvol (Game Pass):** graella de jocs desada per la sonda del catàleg. En triar un joc s'entra directament a `/play/launch/<slug>/<productId>`. El primer cop, si encara no hi ha catàleg, l'app el prepara amb la capa pròpia i torna a la graella; si no es pot llegir a temps, deixa oberta la web del Núvol perquè puguis jugar igualment. El catàleg es renova sol passat un dia (o amb **↻ Actualitza el catàleg**); si la lectura nova falla, es queda l'últim catàleg desat.
 - **Web clàssica o nova:** selector **Web: Clàssica / Nova** al peu de la pantalla d'inici (es desa a les preferències).
+- **Finestra:** l'app recorda la mida i la posició de la finestra (i si estava maximitzada).
+- **Tornar de l'error:** **Torna a l'inici** (o `Esc`) torna al panell d'on s'havia sortit: la graella de jocs o les consoles.
 - **Diagnòstic:** botó **Copiar diagnòstic** al peu (copia un text amb versió, relé, web, consoles, catàleg i últim error).
 - Proves: `npm run test:cover` (lògica de la capa i dels botons), `npm run test:probes` (sondes de consoles i catàleg) i `npm run test:smoke` (engega Electron de debò contra un servidor local que fa d'xbox.com i comprova els fluxos reals: actualitzar consoles, preparar el catàleg, error i botons «Torna-ho a provar» i «Torna a l'inici»). `npm run test:desktop` executa les dues primeres.
 
